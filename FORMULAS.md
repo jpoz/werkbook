@@ -381,7 +381,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | STEYX | Returns the standard error of predicted y values in regression. | Statistical | 41 |
 | SUBSTITUTE | Replaces matching text within a string. | Text | 69 |
 | SUBTOTAL | Returns a subtotal using a selected aggregate function. | Math & Trig | 76 |
-| SUM | Returns the sum of supplied numbers. | Statistical | 335 |
+| SUM | Returns the sum of supplied numbers. | Statistical | 336 |
 | SUMIF | Returns the sum of values that match one condition. | Statistical | 78 |
 | SUMIFS | Returns the sum of values that match all supplied conditions. | Statistical | 65 |
 | SUMPRODUCT | Returns the sum of pairwise products across arrays. | Statistical | 89 |
