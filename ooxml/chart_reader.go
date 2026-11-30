@@ -32,8 +32,10 @@ func resolvePartTarget(baseDir, target string) string {
 // chart part and its anchor. Only the anchor fields of Anchor are set.
 type SheetChartRef struct {
 	// Path is the path of the chart part, as the OpaqueEntry has it.
-	Path   string
-	Anchor ChartDef
+	Path string
+	// DrawingPath is the path of the drawing part that has the anchor.
+	DrawingPath string
+	Anchor      ChartDef
 }
 
 // SheetChartRefs lists the charts of a sheet from the opaque parts of the
@@ -46,58 +48,11 @@ type SheetChartRef struct {
 // gives no chart. An anchor whose chart part is not in entries is not in
 // the result.
 func SheetChartRefs(rels []OpaqueRel, entries []OpaqueEntry) []SheetChartRef {
-	byPath := make(map[string]*OpaqueEntry, len(entries))
-	for i := range entries {
-		byPath[strings.ToLower(entries[i].Path)] = &entries[i]
-	}
-	part := func(p string) []byte {
-		if e := byPath[strings.ToLower(p)]; e != nil {
-			return e.Data
-		}
-		return nil
-	}
-
 	var out []SheetChartRef
-	for _, rel := range rels {
-		if rel.TargetMode == "External" || !strings.HasSuffix(rel.Type, "/drawing") {
-			continue
-		}
-		// The writer puts each sheet part in xl/worksheets.
-		drawingPath := resolvePartTarget("xl/worksheets", rel.Target)
-		drawing := parseXMLTree(part(drawingPath))
-		if drawing == nil {
-			continue
-		}
-		dir, base := path.Split(drawingPath)
-		chartTargets := make(map[string]string)
-		if relsRoot := parseXMLTree(part(dir + "_rels/" + base + ".rels")); relsRoot != nil {
-			for _, r := range relsRoot.all("Relationship") {
-				id, _ := r.attr("Id")
-				target, _ := r.attr("Target")
-				if mode, _ := r.attr("TargetMode"); mode != "External" && id != "" {
-					chartTargets[id] = resolvePartTarget(dir, target)
-				}
-			}
-		}
-		for _, anchor := range drawing.elements() {
-			switch anchor.local {
-			case "oneCellAnchor", "twoCellAnchor", "absoluteAnchor":
-			default:
-				continue
-			}
-			ref := anchor.path("graphicFrame", "graphic", "graphicData", "chart")
-			if ref == nil {
-				continue
-			}
-			rid, _ := ref.attrNS("id", NSOfficeDocument, NSOfficeDocumentStrict)
-			entry := byPath[strings.ToLower(chartTargets[rid])]
-			if entry == nil {
-				continue
-			}
-			cr := SheetChartRef{Path: entry.Path}
-			parseChartAnchor(anchor, &cr.Anchor)
-			out = append(out, cr)
-		}
+	for _, a := range sheetChartAnchors(rels, entries) {
+		cr := SheetChartRef{Path: a.entry.Path, DrawingPath: a.drawing.path}
+		parseChartAnchor(a.node, &cr.Anchor)
+		out = append(out, cr)
 	}
 	return out
 }

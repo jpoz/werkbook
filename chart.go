@@ -103,6 +103,10 @@ type sheetChart struct {
 	part *ooxml.ChartPart
 	// fromFile is true for a chart of the drawing part of an opened file.
 	fromFile bool
+	// path is the path of the chart part of a chart of a file, and
+	// refIndex its index in ooxml.SheetChartRefs.
+	path     string
+	refIndex int
 	// anchor is the cell of the top left corner, for example "E2".
 	anchor        string
 	width, height int // pixels
@@ -255,12 +259,12 @@ func (s *Sheet) loadFileCharts() []*sheetChart {
 	if !s.hasPassthroughDrawing() {
 		return nil
 	}
-	for _, ref := range ooxml.SheetChartRefs(s.extraRels, s.file.opaqueEntries) {
+	for i, ref := range ooxml.SheetChartRefs(s.extraRels, s.file.opaqueEntries) {
 		part := s.file.chartPart(ref.Path)
 		if part == nil {
 			continue
 		}
-		c := &sheetChart{part: part, fromFile: true}
+		c := &sheetChart{part: part, fromFile: true, path: ref.Path, refIndex: i}
 		c.anchor, _ = CoordinatesToCellName(min(ref.Anchor.Col+1, MaxColumns), min(ref.Anchor.Row+1, MaxRows))
 		c.width, c.height = s.chartPixelSize(ref.Anchor)
 		s.fileCharts = append(s.fileCharts, c)
@@ -358,6 +362,9 @@ func chartLegendFromPos(pos string) ChartLegend {
 // It returns ErrSheetHasDrawing for a sheet of an opened file that has a
 // drawing part.
 func (s *Sheet) AddChart(c Chart) error {
+	if s.hasPassthroughDrawing() {
+		return fmt.Errorf("add chart to sheet %q: %w", s.name, ErrSheetHasDrawing)
+	}
 	norm, err := s.normalizeChart(c)
 	if err != nil {
 		return err
@@ -403,9 +410,6 @@ func (s *Sheet) hasPassthroughDrawing() bool {
 }
 
 func (s *Sheet) normalizeChart(c Chart) (Chart, error) {
-	if s.hasPassthroughDrawing() {
-		return Chart{}, fmt.Errorf("add chart to sheet %q: %w", s.name, ErrSheetHasDrawing)
-	}
 	switch c.Type {
 	case ChartColumn, ChartBar, ChartLine, ChartPie, ChartScatter:
 	default:

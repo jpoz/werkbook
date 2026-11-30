@@ -58,8 +58,9 @@ Callers of these three methods can see a different result than before.
   `Sheet.ChartData` gives the data of the series of a chart from the current
   cell values (or from the cache of the file, for a reference that has no
   cells in the workbook). Limits of this stage: the charts of an opened file
-  stay passthrough parts, so they are written back unchanged and do not
-  follow structural edits and sheet renames, and `AddChart` returns
+  are written back unchanged unless `SetChart` or `RemoveChart` changes them
+  (see below), they do not follow structural edits and sheet renames, and
+  `AddChart` returns
   `ErrSheetHasDrawing` for a sheet of an opened file that has a drawing part
   (charts, images or shapes).
 - **Web editor**: the editor shows the charts of a sheet (column, bar, line,
@@ -117,6 +118,24 @@ Callers of these three methods can see a different result than before.
     and a pie chart has no axis titles, before a save as after an open.
   - `testdata/charts` has workbooks with charts from other applications
     (LibreOffice at this time); see its `README.md`.
+- **Chart edits: `Sheet.SetChart` and `Sheet.RemoveChart`.**
+  - `SetChart(index, c)` changes the chart at `index` in `Charts()`. For a
+    chart that `AddChart` made, `c` is checked as for `AddChart` and replaces
+    the chart. For a chart of an opened file, only the settings that differ
+    from `Charts()[index]` are written into its chart part (title, axis
+    titles, legend, series names and references); all other content of the
+    part stays byte for byte. The cached values of a series whose references
+    change are read again from the cells. A change of the type, the anchor,
+    the size or the number of series of a chart of a file returns
+    `ErrChartSettingFixed`. An error leaves the chart as it was.
+  - `RemoveChart(index)` removes a chart. For a chart of an opened file, the
+    anchor goes from the drawing part, and the chart part with its style and
+    colour parts goes from the file when nothing else refers to it. Other
+    drawings of the sheet stay. It returns `ErrChartDrawingShared` when
+    another sheet has the same drawing part (a `CopySheet` in the same
+    workbook).
+  - `ooxml.RemoveSheetChart` does the removal on the opaque entries, and
+    `ooxml.SheetChartRef.DrawingPath` gives the drawing part of a chart.
 
 ### Web editor
 
