@@ -48,6 +48,9 @@ func main() {
 		"sheets":      sheets,
 		"getRange":    getRange,
 		"sheetMeta":   sheetMeta,
+		"charts":      charts,
+		"examples":    examples,
+		"openExample": openExample,
 		"setCell":     setCell,
 		"setCells":    setCells,
 		"addSheet":    addSheet,
@@ -131,6 +134,18 @@ func open(args []js.Value) (any, error) {
 	return sheetsWithHistory(session.Open(data))
 }
 
+func examples(args []js.Value) (any, error) {
+	return map[string][]bridge.Example{"examples": bridge.Examples()}, nil
+}
+
+func openExample(args []js.Value) (any, error) {
+	id, err := argString(args, 0, "id")
+	if err != nil {
+		return nil, err
+	}
+	return sheetsWithHistory(session.OpenExample(id))
+}
+
 func sheets(args []js.Value) (any, error) {
 	return sheetsResult{Sheets: session.Sheets()}, nil
 }
@@ -159,6 +174,18 @@ func sheetMeta(args []js.Value) (any, error) {
 		return nil, err
 	}
 	return session.SheetMeta(sheet)
+}
+
+func charts(args []js.Value) (any, error) {
+	sheet, err := argString(args, 0, "sheet")
+	if err != nil {
+		return nil, err
+	}
+	list, err := session.Charts(sheet)
+	if err != nil {
+		return nil, err
+	}
+	return map[string][]bridge.Chart{"charts": list}, nil
 }
 
 func setCell(args []js.Value) (any, error) {

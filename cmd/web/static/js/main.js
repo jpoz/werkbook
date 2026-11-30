@@ -22,6 +22,7 @@ import * as refcolor from './refcolor.js';
 import * as format from './format.js';
 import * as sort from './sort.js';
 import * as find from './find.js';
+import * as charts from './charts.js';
 
 const modules = [
   // Base modules.
@@ -44,6 +45,7 @@ const modules = [
   ['format', format],
   ['sort', sort],
   ['find', find],
+  ['charts', charts],
 ];
 
 for (const [name, mod] of modules) {

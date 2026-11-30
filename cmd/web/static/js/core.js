@@ -35,6 +35,8 @@ export const el = {
   newWorkbook: $('new-workbook'),
   fileInput: $('file-input'),
   backToEditor: $('back-to-editor'),
+  examples: $('examples'),
+  exampleList: $('example-list'),
   engineVersion: $('engine-version'),
   fileName: $('file-name'),
   dirty: $('dirty-indicator'),

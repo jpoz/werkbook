@@ -1,0 +1,54 @@
+/* Charts (charts.js). The layer is the first node of #overlay, so the
+   selection and the other overlays show above the charts. */
+#chart-layer {
+  position: absolute;
+  inset: 0;
+}
+.chart-frame {
+  position: absolute;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.chart {
+  display: block;
+  font-size: 11px;
+}
+.chart text {
+  fill: var(--text);
+}
+.chart .chart-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.chart .chart-axis-title {
+  font-weight: 600;
+}
+.chart .chart-note {
+  fill: var(--muted);
+}
+.chart .chart-grid {
+  stroke: var(--grid-line);
+  stroke-width: 1;
+}
+.chart .chart-axis {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.chart .chart-line {
+  fill: none;
+  stroke-width: 2.25;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.chart .chart-slice {
+  stroke: var(--panel-bg);
+  stroke-width: 1;
+}
+/* The marks take the mouse for their tooltips; the rest of a chart does
+   not, so a click on a chart selects the cell below it. */
+.chart rect,
+.chart circle,
+.chart path {
+  pointer-events: auto;
+}

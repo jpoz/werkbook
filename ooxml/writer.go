@@ -41,6 +41,10 @@ func WriteWorkbook(w io.Writer, data *WorkbookData) error {
 		return fmt.Errorf("workbook must have at least one sheet")
 	}
 	tablePlan := buildTableWritePlan(data.Tables)
+	drawingPlan, err := buildDrawingWritePlan(data)
+	if err != nil {
+		return err
+	}
 	hasCoreProps := len(data.CorePropsRaw) > 0 || hasCorePropertiesData(data.CoreProps)
 	hasDynamicArrayMetadata := workbookNeedsDynamicArrayMetadata(data)
 
@@ -73,10 +77,10 @@ func WriteWorkbook(w io.Writer, data *WorkbookData) error {
 
 	hasSST := sst.Len() > 0
 	sheetRelIDs := nextRelationshipIDs(data.ExtraRels, len(data.Sheets))
-	emittedPaths := buildWriterPaths(data, tablePlan, hasSST, hasCoreProps, hasDynamicArrayMetadata)
+	emittedPaths := buildWriterPaths(data, tablePlan, drawingPlan, hasSST, hasCoreProps, hasDynamicArrayMetadata)
 
 	// [Content_Types].xml
-	if err := writeContentTypes(zw, data, tablePlan, emittedPaths, hasSST, hasCoreProps, hasDynamicArrayMetadata); err != nil {
+	if err := writeContentTypes(zw, data, tablePlan, drawingPlan, emittedPaths, hasSST, hasCoreProps, hasDynamicArrayMetadata); err != nil {
 		return err
 	}
 
@@ -115,18 +119,34 @@ func WriteWorkbook(w io.Writer, data *WorkbookData) error {
 	// xl/worksheets/sheet{N}.xml
 	for i, sd := range data.Sheets {
 		sheetTables := tablePlan[i]
-		tableRelIDs := nextRelationshipIDs(sd.ExtraRels, len(sheetTables))
-		if err := writeSheet(zw, i+1, &sd, styleIndexMap, sheetTables, tableRelIDs); err != nil {
+		drawing, hasDrawing := drawingPlan[i]
+		// The relationship ids of the tables come first; the drawing of the
+		// sheet, if it has one, gets the id after them.
+		relIDs := nextRelationshipIDs(sd.ExtraRels, len(sheetTables)+boolInt(hasDrawing))
+		tableRelIDs := relIDs[:len(sheetTables)]
+		var drawingRel *xlsxRelationship
+		if hasDrawing {
+			drawingRel = &xlsxRelationship{
+				ID:     relIDs[len(sheetTables)],
+				Type:   strictRelationshipType(relationshipsNamespace(sd.RootAttrs), RelTypeDrawing, RelTypeDrawingStrict),
+				Target: fmt.Sprintf("../drawings/drawing%d.xml", drawing.PartNum),
+			}
+		}
+		if err := writeSheet(zw, i+1, &sd, styleIndexMap, sheetTables, tableRelIDs, drawingRel); err != nil {
 			return err
 		}
-		if len(sheetTables) > 0 || len(sd.ExtraRels) > 0 {
-			if err := writeSheetRels(zw, &sd, i+1, sheetTables, tableRelIDs); err != nil {
+		if len(sheetTables) > 0 || len(sd.ExtraRels) > 0 || hasDrawing {
+			if err := writeSheetRels(zw, &sd, i+1, sheetTables, tableRelIDs, drawingRel); err != nil {
 				return err
 			}
 		}
 	}
 
 	if err := writeTables(zw, tablePlan); err != nil {
+		return err
+	}
+
+	if err := writeDrawings(zw, drawingPlan, sheetCount, data.Date1904); err != nil {
 		return err
 	}
 
@@ -154,6 +174,7 @@ func writeContentTypes(
 	zw *zip.Writer,
 	data *WorkbookData,
 	tablePlan map[int][]tableWriteInfo,
+	drawingPlan map[int]drawingWriteInfo,
 	emittedPaths map[string]struct{},
 	hasSST, hasCoreProps, hasDynamicArrayMetadata bool,
 ) error {
@@ -192,6 +213,18 @@ func writeContentTypes(
 			ct.Overrides = append(ct.Overrides, xlsxOverride{
 				PartName:    fmt.Sprintf("/xl/tables/table%d.xml", tw.PartNum),
 				ContentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml",
+			})
+		}
+	}
+	for _, dw := range drawingPlan {
+		ct.Overrides = append(ct.Overrides, xlsxOverride{
+			PartName:    "/" + drawingPartPath(dw.PartNum),
+			ContentType: contentTypeDrawing,
+		})
+		for _, cw := range dw.Charts {
+			ct.Overrides = append(ct.Overrides, xlsxOverride{
+				PartName:    "/" + chartPartPath(cw.PartNum),
+				ContentType: contentTypeChart,
 			})
 		}
 	}
@@ -476,7 +509,7 @@ func writeWorkbookRels(zw *zip.Writer, data *WorkbookData, sheetRelIDs []string,
 	return writeXML(zw, "xl/_rels/workbook.xml.rels", rels)
 }
 
-func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tables []tableWriteInfo, tableRelIDs []string) error {
+func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tables []tableWriteInfo, tableRelIDs []string, drawingRel *xlsxRelationship) error {
 	// Populate column widths.
 	var cols *xlsxCols
 	if len(sd.ColWidths) > 0 {
@@ -559,7 +592,7 @@ func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tab
 	rootAttrs := mergedRootAttrs(sd.RootAttrs, map[string]string{
 		"xmlns": spreadsheetNamespace(sd.RootAttrs),
 	})
-	if len(tables) > 0 || len(sd.ExtraRels) > 0 || rawAttrValue(rootAttrs, "xmlns:r") != "" {
+	if len(tables) > 0 || len(sd.ExtraRels) > 0 || drawingRel != nil || rawAttrValue(rootAttrs, "xmlns:r") != "" {
 		rootAttrs = mergedRootAttrs(rootAttrs, map[string]string{
 			"xmlns:r": relationshipsNamespace(sd.RootAttrs),
 		})
@@ -625,6 +658,16 @@ func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tab
 				XML:      frag,
 			})
 		}
+	}
+
+	if drawingRel != nil {
+		var b xmlBuf
+		b.empty("drawing", "r:id", drawingRel.ID)
+		fragments = append(fragments, xmlFragment{
+			OrderKey: worksheetElementOrder["drawing"],
+			Seq:      writerSeq,
+			XML:      b.buf.Bytes(),
+		})
 	}
 
 	if len(tables) > 0 {
@@ -694,7 +737,7 @@ func writeStyles(zw *zip.Writer, data *WorkbookData, ss xlsxStyleSheet) error {
 	return writePassthroughXML(zw, "xl/styles.xml", "styleSheet", rootAttrs, fragments)
 }
 
-func writeSheetRels(zw *zip.Writer, sd *SheetData, sheetNum int, tables []tableWriteInfo, tableRelIDs []string) error {
+func writeSheetRels(zw *zip.Writer, sd *SheetData, sheetNum int, tables []tableWriteInfo, tableRelIDs []string, drawingRel *xlsxRelationship) error {
 	rels := xlsxRelationships{Xmlns: NSRelationships}
 	for _, rel := range sd.ExtraRels {
 		rels.Relationships = append(rels.Relationships, xlsxRelationship(rel))
@@ -710,6 +753,9 @@ func writeSheetRels(zw *zip.Writer, sd *SheetData, sheetNum int, tables []tableW
 			Type:   tableType,
 			Target: fmt.Sprintf("../tables/table%d.xml", tw.PartNum),
 		})
+	}
+	if drawingRel != nil {
+		rels.Relationships = append(rels.Relationships, *drawingRel)
 	}
 	return writeXML(zw, fmt.Sprintf("xl/worksheets/_rels/sheet%d.xml.rels", sheetNum), rels)
 }
@@ -739,6 +785,7 @@ func buildTableWritePlan(tables []TableDef) map[int][]tableWriteInfo {
 func buildWriterPaths(
 	data *WorkbookData,
 	tablePlan map[int][]tableWriteInfo,
+	drawingPlan map[int]drawingWriteInfo,
 	hasSST, hasCoreProps, hasDynamicArrayMetadata bool,
 ) map[string]struct{} {
 	paths := map[string]struct{}{
@@ -760,8 +807,16 @@ func buildWriterPaths(
 	}
 	for i := range data.Sheets {
 		paths[fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1)] = struct{}{}
-		if len(tablePlan[i]) > 0 || len(data.Sheets[i].ExtraRels) > 0 {
+		_, hasDrawing := drawingPlan[i]
+		if len(tablePlan[i]) > 0 || len(data.Sheets[i].ExtraRels) > 0 || hasDrawing {
 			paths[fmt.Sprintf("xl/worksheets/_rels/sheet%d.xml.rels", i+1)] = struct{}{}
+		}
+	}
+	for _, dw := range drawingPlan {
+		paths[drawingPartPath(dw.PartNum)] = struct{}{}
+		paths[drawingRelsPath(dw.PartNum)] = struct{}{}
+		for _, cw := range dw.Charts {
+			paths[chartPartPath(cw.PartNum)] = struct{}{}
 		}
 	}
 	for _, sheetTables := range tablePlan {

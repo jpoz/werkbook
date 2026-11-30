@@ -40,6 +40,7 @@ export function boot() {
     }
     const v = rawCall('version', []);
     el.engineVersion.textContent = v.ok && v.version ? `werkbook ${v.version}` : '';
+    renderExamples();
     if (S.state === 'loading') setState('start');
   };
   // The path is relative to the page, not to this module.
@@ -99,6 +100,42 @@ async function newWorkbook() {
   }
   S.history = res.history || null;
   loadWorkbook(res.sheets, 'workbook.xlsx');
+}
+
+// renderExamples builds the list of example workbooks of the start screen.
+// An engine that has no examples gives no list.
+function renderExamples() {
+  const res = rawCall('examples', []);
+  const list = res.ok && Array.isArray(res.examples) ? res.examples.filter((ex) => ex && ex.id && ex.title) : [];
+  const nodes = list.map((ex) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'example';
+    button.dataset.example = ex.id;
+    const title = document.createElement('span');
+    title.className = 'example-title';
+    title.textContent = ex.title;
+    const text = document.createElement('span');
+    text.className = 'example-text';
+    text.textContent = ex.description || '';
+    button.append(title, text);
+    button.addEventListener('click', () => openExample(ex));
+    return button;
+  });
+  el.exampleList.replaceChildren(...nodes);
+  el.examples.hidden = !nodes.length;
+}
+
+async function openExample(ex) {
+  if (S.state !== 'start' && S.state !== 'editor') return;
+  if (!(await confirmDiscard())) return;
+  const res = api('openExample', ex.id);
+  if (!res.ok) {
+    afterFailedReplace();
+    return;
+  }
+  S.history = res.history || null;
+  loadWorkbook(res.sheets, ex.fileName || `${ex.id}.xlsx`);
 }
 
 // The README does not say if the module keeps the old workbook when open

@@ -203,6 +203,50 @@ code, pre {
 }
 
 #back-to-editor { margin-top: 14px; }
+
+/* Example workbooks of the start screen (workbook.js). */
+#drop-zone { width: min(620px, 100%); }
+#examples {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+#examples h2 {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+#example-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px;
+  text-align: left;
+}
+.example {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.example:hover,
+.example:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.example-title { font-weight: 600; }
+.example-text {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
 #engine-version { margin: 16px 0 0; min-height: 1em; }
 
 /* Editor */

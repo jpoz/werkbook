@@ -75,6 +75,8 @@ func (f *File) CloneSheetFrom(src *Sheet, dstName string) (*Sheet, error) {
 		dst.extraRels = f.importOpaqueEntries(src.file, src.extraRels)
 	}
 
+	dst.charts = chartsFromSheet(src, dstName)
+
 	_ = f.registerSheetFormulas(dst, false)
 	return dst, nil
 }

@@ -227,6 +227,7 @@ func (f *File) SetSheetName(old, new string) error {
 	}
 
 	f.rewriteSheetNameRefs(old, new)
+	f.renameSheetInCharts(old, new)
 	f.rebuildFormulaState()
 	return nil
 }
@@ -648,6 +649,11 @@ func (f *File) buildWorkbookData() *ooxml.WorkbookData {
 			continue
 		}
 		data.Tables = append(data.Tables, td.toData(sheetIdx))
+	}
+	for i, s := range f.sheets {
+		for _, c := range s.charts {
+			data.Charts = append(data.Charts, c.toData(f, i))
+		}
 	}
 
 	return data
