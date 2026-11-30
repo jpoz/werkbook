@@ -1,136 +1,22 @@
 package ooxml
 
 import (
-	"bytes"
-	"encoding/xml"
 	"path"
 	"strconv"
 	"strings"
 )
 
-// xmlNode is one element of a parsed XML part. The chart reader looks up
-// elements by local name, so it does not depend on namespace prefixes.
-type xmlNode struct {
-	name     xml.Name
-	attrs    []xml.Attr
-	children []*xmlNode
-	text     string
-}
-
+// parseXMLTree returns the root element of an XML part, or nil for a part
+// that the reader cannot parse.
 func parseXMLTree(data []byte) *xmlNode {
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	var stack []*xmlNode
-	var root *xmlNode
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			// At the end of a well-formed part the stack is empty.
-			if len(stack) != 0 {
-				return nil
-			}
-			return root
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			n := &xmlNode{name: t.Name, attrs: append([]xml.Attr(nil), t.Attr...)}
-			if len(stack) > 0 {
-				parent := stack[len(stack)-1]
-				parent.children = append(parent.children, n)
-			} else if root == nil {
-				root = n
-			}
-			stack = append(stack, n)
-		case xml.EndElement:
-			if len(stack) > 0 {
-				stack = stack[:len(stack)-1]
-			}
-		case xml.CharData:
-			if len(stack) > 0 {
-				stack[len(stack)-1].text += string(t)
-			}
-		}
-	}
-}
-
-// child returns the first child with the local name, or nil. It is safe on
-// a nil node, so lookups can be chained.
-func (n *xmlNode) child(local string) *xmlNode {
-	if n == nil {
+	if len(data) == 0 {
 		return nil
 	}
-	for _, c := range n.children {
-		if c.name.Local == local {
-			return c
-		}
-	}
-	return nil
-}
-
-// path follows a chain of child lookups.
-func (n *xmlNode) path(locals ...string) *xmlNode {
-	for _, local := range locals {
-		n = n.child(local)
-	}
-	return n
-}
-
-func (n *xmlNode) all(local string) []*xmlNode {
-	if n == nil {
+	doc, err := parseXMLDoc(data)
+	if err != nil {
 		return nil
 	}
-	var out []*xmlNode
-	for _, c := range n.children {
-		if c.name.Local == local {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-// attr returns the value of the attribute with the local name; ok is false
-// when the element does not have it.
-func (n *xmlNode) attr(local string) (value string, ok bool) {
-	if n == nil {
-		return "", false
-	}
-	for _, a := range n.attrs {
-		if a.Name.Local == local {
-			return a.Value, true
-		}
-	}
-	return "", false
-}
-
-// val returns the "val" attribute, the usual form of a chart setting.
-func (n *xmlNode) val() string {
-	v, _ := n.attr("val")
-	return v
-}
-
-func (n *xmlNode) content() string {
-	if n == nil {
-		return ""
-	}
-	return n.text
-}
-
-func (n *xmlNode) int64Content() int64 {
-	v, _ := strconv.ParseInt(strings.TrimSpace(n.content()), 10, 64)
-	return v
-}
-
-// collectText appends the text of all descendants with the local name.
-func (n *xmlNode) collectText(local string, b *strings.Builder) {
-	if n == nil {
-		return
-	}
-	for _, c := range n.children {
-		if c.name.Local == local {
-			b.WriteString(c.text)
-			continue
-		}
-		c.collectText(local, b)
-	}
+	return doc.root
 }
 
 // resolvePartTarget resolves a relationship target against the directory
@@ -142,23 +28,36 @@ func resolvePartTarget(baseDir, target string) string {
 	return strings.TrimPrefix(path.Clean("/"+baseDir+"/"+target), "/")
 }
 
-// ParseSheetCharts reads the charts of a sheet from the opaque parts of the
-// workbook: the drawing part that the relationships of the sheet refer to,
-// and the chart parts of that drawing. rels are the passthrough
+// SheetChartRef is one chart of the drawing part of a sheet: the path of its
+// chart part and its anchor. Only the anchor fields of Anchor are set.
+type SheetChartRef struct {
+	// Path is the path of the chart part, as the OpaqueEntry has it.
+	Path   string
+	Anchor ChartDef
+}
+
+// SheetChartRefs lists the charts of a sheet from the opaque parts of the
+// workbook: the anchors of the drawing part that the relationships of the
+// sheet refer to, with the chart part of each. rels are the passthrough
 // relationships of the sheet (SheetData.ExtraRels). The result is in the
 // order of the anchors of the drawing.
 //
-// It is a read for display. It does not fail: a part that is missing or
-// that it cannot read gives no chart, and settings that ChartDef does not
-// model are ignored. The parts stay the source of what the writer writes.
-func ParseSheetCharts(rels []OpaqueRel, entries []OpaqueEntry) []ChartDef {
-	byPath := make(map[string][]byte, len(entries))
-	for _, e := range entries {
-		byPath[strings.ToLower(e.Path)] = e.Data
+// It does not fail: a drawing part that is missing or that it cannot read
+// gives no chart. An anchor whose chart part is not in entries is not in
+// the result.
+func SheetChartRefs(rels []OpaqueRel, entries []OpaqueEntry) []SheetChartRef {
+	byPath := make(map[string]*OpaqueEntry, len(entries))
+	for i := range entries {
+		byPath[strings.ToLower(entries[i].Path)] = &entries[i]
 	}
-	part := func(p string) []byte { return byPath[strings.ToLower(p)] }
+	part := func(p string) []byte {
+		if e := byPath[strings.ToLower(p)]; e != nil {
+			return e.Data
+		}
+		return nil
+	}
 
-	var out []ChartDef
+	var out []SheetChartRef
 	for _, rel := range rels {
 		if rel.TargetMode == "External" || !strings.HasSuffix(rel.Type, "/drawing") {
 			continue
@@ -180,8 +79,8 @@ func ParseSheetCharts(rels []OpaqueRel, entries []OpaqueEntry) []ChartDef {
 				}
 			}
 		}
-		for _, anchor := range drawing.children {
-			switch anchor.name.Local {
+		for _, anchor := range drawing.elements() {
+			switch anchor.local {
 			case "oneCellAnchor", "twoCellAnchor", "absoluteAnchor":
 			default:
 				continue
@@ -190,23 +89,41 @@ func ParseSheetCharts(rels []OpaqueRel, entries []OpaqueEntry) []ChartDef {
 			if ref == nil {
 				continue
 			}
-			var rid string
-			for _, a := range ref.attrs {
-				if a.Name.Local == "id" && (a.Name.Space == NSOfficeDocument || a.Name.Space == NSOfficeDocumentStrict) {
-					rid = a.Value
-				}
-			}
-			chartSpace := parseXMLTree(part(chartTargets[rid]))
-			if chartSpace == nil {
+			rid, _ := ref.attrNS("id", NSOfficeDocument, NSOfficeDocumentStrict)
+			entry := byPath[strings.ToLower(chartTargets[rid])]
+			if entry == nil {
 				continue
 			}
-			cd, ok := parseChartSpace(chartSpace)
-			if !ok {
-				continue
-			}
-			parseChartAnchor(anchor, &cd)
-			out = append(out, cd)
+			cr := SheetChartRef{Path: entry.Path}
+			parseChartAnchor(anchor, &cr.Anchor)
+			out = append(out, cr)
 		}
+	}
+	return out
+}
+
+// ParseSheetCharts reads the charts of a sheet from the opaque parts of the
+// workbook: SheetChartRefs, with the settings of each chart part that
+// ChartDef models.
+//
+// It is a read for display. It does not fail: a part that is missing or
+// that it cannot read gives no chart, and settings that ChartDef does not
+// model are ignored.
+func ParseSheetCharts(rels []OpaqueRel, entries []OpaqueEntry) []ChartDef {
+	byPath := make(map[string][]byte, len(entries))
+	for _, e := range entries {
+		byPath[e.Path] = e.Data
+	}
+	var out []ChartDef
+	for _, ref := range SheetChartRefs(rels, entries) {
+		part, err := ParseChartPart(byPath[ref.Path])
+		if err != nil {
+			continue
+		}
+		cd := part.Def()
+		cd.Col, cd.Row, cd.ColOff, cd.RowOff = ref.Anchor.Col, ref.Anchor.Row, ref.Anchor.ColOff, ref.Anchor.RowOff
+		cd.To, cd.Width, cd.Height = ref.Anchor.To, ref.Anchor.Width, ref.Anchor.Height
+		out = append(out, cd)
 	}
 	return out
 }
@@ -246,7 +163,7 @@ func parseChartAnchor(anchor *xmlNode, cd *ChartDef) {
 // chartGroupType maps the element of a chart group (<c:barChart>, ...) to
 // a chart kind.
 func chartGroupType(group *xmlNode) string {
-	switch group.name.Local {
+	switch group.local {
 	case "barChart", "bar3DChart":
 		if group.child("barDir").val() == "bar" {
 			return ChartTypeBar
@@ -259,9 +176,42 @@ func chartGroupType(group *xmlNode) string {
 	case "scatterChart":
 		return ChartTypeScatter
 	default:
-		name := strings.TrimSuffix(group.name.Local, "Chart")
+		name := strings.TrimSuffix(group.local, "Chart")
 		return strings.TrimSuffix(name, "3D")
 	}
+}
+
+// chartGroups returns the chart groups of a plot area (<c:barChart>, ...).
+// A chart can have more than one (a combination chart).
+func chartGroups(plotArea *xmlNode) []*xmlNode {
+	var out []*xmlNode
+	for _, group := range plotArea.elements() {
+		if strings.HasSuffix(group.local, "Chart") {
+			out = append(out, group)
+		}
+	}
+	return out
+}
+
+// chartAxes returns the axes of a plot area that can have the title of the
+// category axis (x) and of the value axis (y), in the order of the part.
+func chartAxes(plotArea *xmlNode, chartType string) (x, y []*xmlNode) {
+	for _, ax := range plotArea.elements() {
+		switch ax.local {
+		case "catAx", "dateAx":
+			x = append(x, ax)
+		case "valAx":
+			// The two axes of a scatter chart are value axes: the one at
+			// the bottom or the top has the X values.
+			pos := ax.child("axPos").val()
+			if chartType == ChartTypeScatter && (pos == "b" || pos == "t") {
+				x = append(x, ax)
+			} else {
+				y = append(y, ax)
+			}
+		}
+	}
+	return x, y
 }
 
 func parseChartSpace(chartSpace *xmlNode) (ChartDef, bool) {
@@ -271,13 +221,9 @@ func parseChartSpace(chartSpace *xmlNode) (ChartDef, bool) {
 		return ChartDef{}, false
 	}
 	var cd ChartDef
-	for _, group := range plotArea.children {
-		if !strings.HasSuffix(group.name.Local, "Chart") {
-			continue
-		}
-		// A chart can have more than one group (a combination chart). The
-		// kind of the first group is the kind of the chart; the series of
-		// all groups are kept.
+	for _, group := range chartGroups(plotArea) {
+		// The kind of the first group is the kind of the chart; the series
+		// of all groups are kept.
 		if cd.Type == "" {
 			cd.Type = chartGroupType(group)
 		}
@@ -290,26 +236,16 @@ func parseChartSpace(chartSpace *xmlNode) (ChartDef, bool) {
 	}
 	cd.Title = chartTitleText(chart.child("title"))
 
-	for _, ax := range plotArea.children {
-		title := chartTitleText(ax.child("title"))
-		switch ax.name.Local {
-		case "catAx", "dateAx":
-			if cd.XAxisTitle == "" {
-				cd.XAxisTitle = title
-			}
-		case "valAx":
-			// The two axes of a scatter chart are value axes: the one at
-			// the bottom or the top has the X values.
-			pos := ax.child("axPos").val()
-			if cd.Type == ChartTypeScatter && (pos == "b" || pos == "t") {
-				if cd.XAxisTitle == "" {
-					cd.XAxisTitle = title
-				}
-			} else if cd.YAxisTitle == "" {
-				cd.YAxisTitle = title
+	firstTitle := func(axes []*xmlNode) string {
+		for _, ax := range axes {
+			if title := chartTitleText(ax.child("title")); title != "" {
+				return title
 			}
 		}
+		return ""
 	}
+	xAxes, yAxes := chartAxes(plotArea, cd.Type)
+	cd.XAxisTitle, cd.YAxisTitle = firstTitle(xAxes), firstTitle(yAxes)
 
 	if legend := chart.child("legend"); legend != nil {
 		cd.LegendPos = "r"
@@ -346,7 +282,7 @@ func parseChartSeries(ser *xmlNode) ChartSeriesDef {
 		if ref := tx.child("strRef"); ref != nil {
 			sd.NameRef = ref.child("f").content()
 			if v := ref.path("strCache", "pt", "v"); v != nil {
-				text := v.text
+				text := v.text()
 				sd.NameCache = &text
 			}
 		} else {
@@ -373,8 +309,8 @@ func parseChartDataRef(src *xmlNode) ChartDataRef {
 	if src == nil {
 		return ChartDataRef{}
 	}
-	for _, c := range src.children {
-		switch c.name.Local {
+	for _, c := range src.elements() {
+		switch c.local {
 		case "numRef":
 			return ChartDataRef{Formula: c.child("f").content(), Cache: parseChartCache(c.child("numCache"), true)}
 		case "strRef":

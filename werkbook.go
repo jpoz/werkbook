@@ -24,6 +24,7 @@ type File struct {
 	styleRootAttrs        []ooxml.RawAttr
 	styleExtraElements    []ooxml.RawElement
 	opaqueEntries         []ooxml.OpaqueEntry
+	chartParts            map[string]*ooxml.ChartPart // parsed chart parts of opaqueEntries, by path; see File.chartPart
 	extraWorkbookRels     []ooxml.OpaqueRel
 	extraRootRels         []ooxml.OpaqueRel
 	opaqueDefaults        []ooxml.OpaqueDefault
@@ -655,6 +656,7 @@ func (f *File) buildWorkbookData() *ooxml.WorkbookData {
 			data.Charts = append(data.Charts, c.toData(f, i))
 		}
 	}
+	f.writeChartParts(data.OpaqueEntries)
 
 	return data
 }

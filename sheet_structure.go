@@ -53,7 +53,7 @@ type StructuralUndo struct {
 	definedNames []formula.DefinedNameInfo
 	tables       []formula.TableInfo
 	tableDefs    []Table
-	charts       map[*Sheet][]Chart
+	charts       map[*Sheet][]*sheetChart
 	spillAnchors map[cellKey]spillAnchorState
 
 	frozenRows, frozenCols int

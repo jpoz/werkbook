@@ -36,10 +36,14 @@ const (
 // chart part, with an anchor in the drawing part of its sheet.
 //
 // ReadWorkbook does not fill it: the charts of a file are kept as opaque
-// parts (see OpaqueEntry), and ParseSheetCharts reads them from those parts
-// for display.
+// parts (see OpaqueEntry). SheetChartRefs finds them, and ParseChartPart
+// reads one of them.
 type ChartDef struct {
 	SheetIndex int // 0-based index into WorkbookData.Sheets
+	// XML is the full chart part (ChartPart.Bytes). When it is set, the
+	// writer writes it as it is and uses only SheetIndex and the anchor
+	// fields (Col, Row, Width, Height) of the ChartDef.
+	XML []byte
 	// Type is one of the ChartType* constants. ParseSheetCharts can also
 	// give the name of a chart kind that the writer does not make, for
 	// example "area" or "radar".
@@ -102,8 +106,9 @@ type ChartDataRef struct {
 // ChartCache holds the cached points of a ChartDataRef.
 type ChartCache struct {
 	Numeric bool // true: number cache, false: text cache
-	// FormatCode is the number format of a number cache that
-	// ParseSheetCharts read. The writer does not use it.
+	// FormatCode is the number format of a number cache that the reader
+	// found. The writer does not use it: ChartPart.SetSeriesCache keeps
+	// the format code that the part has.
 	FormatCode string
 	Count      int          // number of cells in the reference
 	Points     []ChartPoint // the cells that have a value, by ascending Index
@@ -161,7 +166,7 @@ func buildDrawingWritePlan(data *WorkbookData) (map[int]drawingWriteInfo, error)
 		if cd.SheetIndex < 0 || cd.SheetIndex >= len(data.Sheets) {
 			return nil, fmt.Errorf("chart %q: sheet index %d out of range", cd.Title, cd.SheetIndex)
 		}
-		if !validChartType(cd.Type) {
+		if len(cd.XML) == 0 && !validChartType(cd.Type) {
 			return nil, fmt.Errorf("chart %q: unknown chart type %q", cd.Title, cd.Type)
 		}
 		bySheet[cd.SheetIndex] = append(bySheet[cd.SheetIndex], cd)
@@ -283,6 +288,12 @@ func (b *xmlBuf) tag(name string, attrs []string, selfClose bool) {
 }
 
 func (b *xmlBuf) writeTo(zw *zip.Writer, path string) error {
+	return writeXMLPart(zw, path, b.buf.Bytes())
+}
+
+// writeXMLPart writes a part that has no XML declaration, with the
+// declaration of the writer.
+func writeXMLPart(zw *zip.Writer, path string, body []byte) error {
 	w, err := zw.Create(path)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", path, err)
@@ -290,7 +301,17 @@ func (b *xmlBuf) writeTo(zw *zip.Writer, path string) error {
 	if _, err := io.WriteString(w, xmlHeader); err != nil {
 		return err
 	}
-	_, err = w.Write(b.buf.Bytes())
+	_, err = w.Write(body)
+	return err
+}
+
+// writeRawPart writes a part as it is.
+func writeRawPart(zw *zip.Writer, path string, data []byte) error {
+	w, err := zw.Create(path)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", path, err)
+	}
+	_, err = w.Write(data)
 	return err
 }
 
@@ -331,11 +352,25 @@ func writeDrawingXML(zw *zip.Writer, dw drawingWriteInfo) error {
 	return b.writeTo(zw, drawingPartPath(dw.PartNum))
 }
 
-// writeChartXML writes one chart part. The order of the elements is the
-// order of the chart schema (CT_ChartSpace, CT_Chart, CT_BarChart, ...);
-// Excel offers to repair a file that has them in a different order.
+// writeChartXML writes one chart part: the part that the ChartDef has, or
+// the part that renderChartXML makes from its settings.
 func writeChartXML(zw *zip.Writer, cw chartWriteInfo, date1904 bool) error {
-	cd := cw.Def
+	if len(cw.Def.XML) > 0 {
+		return writeRawPart(zw, chartPartPath(cw.PartNum), cw.Def.XML)
+	}
+	body, err := renderChartXML(cw.Def, cw.PartNum, date1904)
+	if err != nil {
+		return err
+	}
+	return writeXMLPart(zw, chartPartPath(cw.PartNum), body)
+}
+
+// renderChartXML makes the root element of a chart part from the settings
+// of a ChartDef. The order of the elements is the order of the chart schema
+// (CT_ChartSpace, CT_Chart, CT_BarChart, ...); Excel offers to repair a file
+// that has them in a different order. axisSeed makes the axis ids; they only
+// have to be unique in the chart part.
+func renderChartXML(cd ChartDef, axisSeed int, date1904 bool) ([]byte, error) {
 	var b xmlBuf
 	b.start("c:chartSpace", "xmlns:c", NSDrawingChart, "xmlns:a", NSDrawingMain, "xmlns:r", NSOfficeDocument)
 	b.val("c:date1904", boolVal(date1904))
@@ -351,9 +386,8 @@ func writeChartXML(zw *zip.Writer, cw chartWriteInfo, date1904 bool) error {
 
 	b.start("c:plotArea")
 	b.empty("c:layout")
-	// The axis ids only have to be unique in the chart part.
-	catAxID := strconv.Itoa(500000000 + cw.PartNum*2)
-	valAxID := strconv.Itoa(500000001 + cw.PartNum*2)
+	catAxID := strconv.Itoa(500000000 + axisSeed*2)
+	valAxID := strconv.Itoa(500000001 + axisSeed*2)
 	switch cd.Type {
 	case ChartTypeColumn, ChartTypeBar:
 		b.start("c:barChart")
@@ -418,13 +452,7 @@ func writeChartXML(zw *zip.Writer, cw chartWriteInfo, date1904 bool) error {
 			writeSeriesStart(&b, i, s)
 			// Each slice has its own colour.
 			for pt := 0; pt < pieSliceCount(s); pt++ {
-				b.start("c:dPt")
-				b.val("c:idx", strconv.Itoa(pt))
-				b.val("c:bubble3D", "0")
-				b.start("c:spPr")
-				writeSolidFill(&b, chartColor(pt))
-				b.end()
-				b.end()
+				writePieSlice(&b, pt)
 			}
 			writeDataRef(&b, "c:cat", s.Categories, false)
 			writeDataRef(&b, "c:val", s.Values, true)
@@ -462,7 +490,7 @@ func writeChartXML(zw *zip.Writer, cw chartWriteInfo, date1904 bool) error {
 		writeValueAxis(&b, catAxID, valAxID, "b", cd.XAxisTitle, "midCat", false)
 		writeValueAxis(&b, valAxID, catAxID, "l", cd.YAxisTitle, "midCat", true)
 	default:
-		return fmt.Errorf("chart %q: unknown chart type %q", cd.Title, cd.Type)
+		return nil, fmt.Errorf("chart %q: unknown chart type %q", cd.Title, cd.Type)
 	}
 	b.end() // plotArea
 
@@ -476,7 +504,7 @@ func writeChartXML(zw *zip.Writer, cw chartWriteInfo, date1904 bool) error {
 	b.val("c:dispBlanksAs", "gap")
 	b.end() // chart
 	b.end() // chartSpace
-	return b.writeTo(zw, chartPartPath(cw.PartNum))
+	return b.buf.Bytes(), nil
 }
 
 // chartColors are the series colours, in the order of the accent colours of
@@ -500,6 +528,18 @@ func chartColor(i int) string {
 func writeSolidFill(b *xmlBuf, rgb string) {
 	b.start("a:solidFill")
 	b.val("a:srgbClr", rgb)
+	b.end()
+}
+
+// writePieSlice writes the <c:dPt> that gives slice pt of a pie series its
+// colour.
+func writePieSlice(b *xmlBuf, pt int) {
+	b.start("c:dPt")
+	b.val("c:idx", strconv.Itoa(pt))
+	b.val("c:bubble3D", "0")
+	b.start("c:spPr")
+	writeSolidFill(b, chartColor(pt))
+	b.end()
 	b.end()
 }
 
@@ -543,26 +583,37 @@ func writeSeriesStart(b *xmlBuf, idx int, s ChartSeriesDef) {
 	b.start("c:ser")
 	b.val("c:idx", strconv.Itoa(idx))
 	b.val("c:order", strconv.Itoa(idx))
+	writeSeriesName(b, s.Name, s.NameRef, s.NameCache)
+}
+
+// writeSeriesName writes the <c:tx> of a series: a reference to the cell
+// that has the name, or literal text. With no name it writes nothing.
+func writeSeriesName(b *xmlBuf, name, nameRef string, nameCache *string) {
 	switch {
-	case s.NameRef != "":
+	case nameRef != "":
 		b.start("c:tx")
 		b.start("c:strRef")
-		b.text("c:f", s.NameRef)
-		if s.NameCache != nil {
-			b.start("c:strCache")
-			b.val("c:ptCount", "1")
-			b.start("c:pt", "idx", "0")
-			b.text("c:v", *s.NameCache)
-			b.end()
-			b.end()
+		b.text("c:f", nameRef)
+		if nameCache != nil {
+			writeNameCache(b, *nameCache)
 		}
 		b.end()
 		b.end()
-	case s.Name != "":
+	case name != "":
 		b.start("c:tx")
-		b.text("c:v", s.Name)
+		b.text("c:v", name)
 		b.end()
 	}
+}
+
+// writeNameCache writes the cache of the reference of a series name.
+func writeNameCache(b *xmlBuf, text string) {
+	b.start("c:strCache")
+	b.val("c:ptCount", "1")
+	b.start("c:pt", "idx", "0")
+	b.text("c:v", text)
+	b.end()
+	b.end()
 }
 
 // writeDataRef writes a series data source (<c:cat>, <c:val>, <c:xVal> or
@@ -575,27 +626,35 @@ func writeDataRef(b *xmlBuf, name string, ref ChartDataRef, numeric bool) {
 	if ref.Cache != nil && !numeric {
 		numeric = ref.Cache.Numeric
 	}
-	refName, cacheName := "c:strRef", "c:strCache"
+	refName := "c:strRef"
 	if numeric {
-		refName, cacheName = "c:numRef", "c:numCache"
+		refName = "c:numRef"
 	}
 	b.start(name)
 	b.start(refName)
 	b.text("c:f", ref.Formula)
 	if ref.Cache != nil {
-		b.start(cacheName)
-		if numeric {
-			b.text("c:formatCode", "General")
-		}
-		b.val("c:ptCount", strconv.Itoa(ref.Cache.Count))
-		for _, pt := range ref.Cache.Points {
-			b.start("c:pt", "idx", strconv.Itoa(pt.Index))
-			b.text("c:v", pt.Value)
-			b.end()
-		}
-		b.end()
+		writeDataCache(b, ref.Cache, numeric, "General")
 	}
 	b.end()
+	b.end()
+}
+
+// writeDataCache writes the cached points of a series reference: a
+// <c:numCache> with the number format code, or a <c:strCache>.
+func writeDataCache(b *xmlBuf, cache *ChartCache, numeric bool, formatCode string) {
+	if numeric {
+		b.start("c:numCache")
+		b.text("c:formatCode", formatCode)
+	} else {
+		b.start("c:strCache")
+	}
+	b.val("c:ptCount", strconv.Itoa(cache.Count))
+	for _, pt := range cache.Points {
+		b.start("c:pt", "idx", strconv.Itoa(pt.Index))
+		b.text("c:v", pt.Value)
+		b.end()
+	}
 	b.end()
 }
 
