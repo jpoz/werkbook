@@ -45,6 +45,30 @@ Callers of these three methods can see a different result than before.
   so an error leaves the workbook unchanged. The passthrough XML of a sheet
   (conditional formats, data validation, hyperlinks, drawings) is not
   adjusted; `Sheet.PassthroughElementNames` lists the kinds that a sheet has.
+- **Charts**: `Sheet.AddChart` puts a chart on a sheet, and `Sheet.Charts`
+  lists the charts that `AddChart` made. The kinds are `ChartColumn`,
+  `ChartBar`, `ChartLine`, `ChartPie` and `ChartScatter`, with a title, axis
+  titles, a legend position, a top left cell and a size. A series refers to
+  one row or one column of cells for its values, its categories and its
+  name. The chart part has the cell values at save time as cached values, so
+  the chart shows in applications that do not calculate. Series references
+  and chart positions follow `InsertRows`, `DeleteRows`, `InsertCols`,
+  `DeleteCols` (with undo), `SetSheetName` and `CopySheet`. `Sheet.Charts`
+  also reads the charts of an opened file for display, and
+  `Sheet.ChartData` gives the data of the series of a chart from the current
+  cell values (or from the cache of the file, for a reference that has no
+  cells in the workbook). Limits of this stage: the charts of an opened file
+  stay passthrough parts, so they are written back unchanged and do not
+  follow structural edits and sheet renames, and `AddChart` returns
+  `ErrSheetHasDrawing` for a sheet of an opened file that has a drawing part
+  (charts, images or shapes).
+- **Web editor**: the editor shows the charts of a sheet (column, bar, line,
+  pie and scatter) and draws them again after each edit. See "Contract
+  additions: charts" in `cmd/web/README.md`.
+  The start screen has six example workbooks that open with one click
+  (`examples`, `openExample`). `make web-run` now builds `werkbook.wasm`
+  again when a Go file changes and reloads the open pages when a static
+  file changes (server flag `-watch`, with `-dev`).
 - **Cell snapshots**: `Sheet.SnapshotCell` and `Sheet.RestoreCell` read and
   write the full stored state of one cell (value, formula, formula kind,
   style) through `CellSnapshot`. They are the base for undo and for copy

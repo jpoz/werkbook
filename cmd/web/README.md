@@ -24,8 +24,22 @@ make web-run    # builds, then starts the server on http://localhost:8080
 make web-smoke  # builds, then runs the Node smoke test of the contract (smoke/smoke.mjs)
 ```
 
-Server flags: `-addr` (default `localhost:8080`) and `-dev <dir>` (serve the
-static files from disk instead of the embedded copy).
+Server flags: `-addr` (default `localhost:8080`), `-dev <dir>` (serve the
+static files from disk instead of the embedded copy) and `-watch <dir>`
+(with `-dev`; `<dir>` is the repository root).
+
+`make web-run` starts the server with `-dev cmd/web/static -watch .`:
+
+- A change of a Go file of the module builds `static/werkbook.wasm` again.
+  A build error shows in the log of the server, and the module that the
+  directory has stays in use.
+- A change of a file in `static/` (a script, a style sheet, or the new
+  `werkbook.wasm`) loads the open pages again. The workbook is in the memory
+  of the page, so a reload closes it.
+- A change of the server itself (`cmd/web/*.go`) needs a new `make web-run`.
+
+The server finds changes with a poll of the file system (no dependency for
+file notification), so a reload comes up to one second after a save.
 
 ## JavaScript API contract
 
@@ -51,8 +65,8 @@ the tables of this section show the final form.
 
 | Group | Functions | Section |
 | --- | --- | --- |
-| Workbook | `version`, `newWorkbook`, `open`, `save`, `sheets`, `addSheet`, `renameSheet`, `deleteSheet` | This section |
-| Read | `getRange`, `sheetMeta` | This section |
+| Workbook | `version`, `newWorkbook`, `open`, `openExample`, `examples`, `save`, `sheets`, `addSheet`, `renameSheet`, `deleteSheet` | This section, "Examples" |
+| Read | `getRange`, `sheetMeta`, `charts` | This section, "Charts" |
 | Edit cells | `setCell`, `setCells`, `clearRange`, `fill`, `copy`, `paste` | This section, milestone 1 |
 | History | `history`, `undo`, `redo` | Milestone 1 |
 | Formula editor | `functions`, `formulaContext`, `cycleRef` | Milestone 2 |
@@ -696,3 +710,73 @@ type FindOptions = {
 - `header` is true when the region has two or more rows, each cell of the
   first row that is not empty is text, the first row has one or more text
   cells, and the second row has a cell that is not empty and not text.
+
+## Contract additions: charts
+
+The editor shows the charts of a sheet. It does not make or change charts.
+
+```ts
+type Chart = {
+  // "column" | "bar" | "line" | "pie" | "scatter". A file can have a chart of
+  // another kind (for example "area"); the UI shows a box with a note for it.
+  type: string;
+  title: string;       // "" = no title; "\n" between the lines of a title
+  xAxisTitle: string;  // category axis (X axis of a scatter chart; vertical axis of a bar chart)
+  yAxisTitle: string;  // value axis
+  legend: "right" | "left" | "top" | "bottom" | "none";
+  row: number;         // anchor: the cell of the top left corner, 1-based
+  col: number;
+  width: number;       // CSS pixels
+  height: number;
+  series: ChartSeries[];
+};
+
+// The three lists of a series have the same length: the longest of the
+// categories and the values, with a limit of 5,000 points.
+type ChartSeries = {
+  name: string;
+  categories: string[];        // display text; "" for a point with no category
+  x: (number | null)[];        // the category as a number (scatter charts); null = not a number
+  values: (number | null)[];   // null = the cell has no number
+};
+```
+
+| Function | Result fields |
+| --- | --- |
+| `charts(sheet)` | `charts: Chart[]` (`[]` for a sheet with no chart) |
+
+- The data is the current data of the cells, so a chart follows each write,
+  undo and redo. The UI reads `charts()` after each successful mutation and
+  each change of the sheet on screen.
+- A series whose reference is not one row or one column of cells of the
+  workbook (a multi-level category range, a defined name, another workbook)
+  gives the values that the file has cached.
+- The charts of an opened file are a read for display. The file keeps its
+  chart parts unchanged. The UI does not use the colours and the number
+  formats of a chart part, and it puts a chart at its anchor cell with no
+  offset in the cell.
+- The size of a chart with a two-cell anchor is the size of its cells with
+  the default font of Excel (64 x 20 pixels for a cell with no custom size).
+- Charts of an opened file do not move with rows and columns, as the other
+  drawings (see `sheetMeta.warnings`).
+
+## Contract additions: examples
+
+The start screen has a list of example workbooks. The module makes them in
+memory (`internal/bridge/examples.go`); there are no example files.
+
+```ts
+type Example = { id: string; title: string; description: string; fileName: string };
+```
+
+| Function | Result fields |
+| --- | --- |
+| `examples()` | `examples: Example[]`, in the sequence of the start screen |
+| `openExample(id)` | `sheets: SheetInfo[]`, `history: HistoryState` |
+
+- `openExample` replaces the workbook, as `open` does: it clears the history
+  and the internal clipboard. With an id that is not known it fails, and the
+  workbook and the history stay.
+- The charts of an example are charts that the library made, so they follow
+  an insert and a delete of rows and columns, with undo.
+

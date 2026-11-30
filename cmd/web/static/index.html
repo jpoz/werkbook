@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="css/format.css">
 <link rel="stylesheet" href="css/sort.css">
 <link rel="stylesheet" href="css/find.css">
+<link rel="stylesheet" href="css/charts.css">
 </head>
 <body data-state="loading">
 
@@ -51,6 +52,10 @@
     <input id="file-input" class="visually-hidden" type="file" tabindex="-1" aria-label="XLSX file"
       accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
     <button id="back-to-editor" type="button" class="btn link" hidden>Back to the current workbook</button>
+    <section id="examples" aria-labelledby="examples-title" hidden>
+      <h2 id="examples-title">Or start from an example</h2>
+      <div id="example-list"></div>
+    </section>
     <p id="engine-version" class="muted small"></p>
   </div>
 </main>
