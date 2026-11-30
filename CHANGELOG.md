@@ -58,9 +58,9 @@ Callers of these three methods can see a different result than before.
   `Sheet.ChartData` gives the data of the series of a chart from the current
   cell values (or from the cache of the file, for a reference that has no
   cells in the workbook). Limits of this stage: the charts of an opened file
-  are written back unchanged unless `SetChart` or `RemoveChart` changes them
-  (see below), they do not follow structural edits and sheet renames, and
-  `AddChart` returns
+  are written back unchanged unless `SetChart`, `RemoveChart` or a
+  structural edit or sheet rename changes them (see below), and `AddChart`
+  returns
   `ErrSheetHasDrawing` for a sheet of an opened file that has a drawing part
   (charts, images or shapes).
 - **Web editor**: the editor shows the charts of a sheet (column, bar, line,
@@ -141,9 +141,11 @@ Callers of these three methods can see a different result than before.
     (`ooxml.SetSheetChartAnchor`); the other bytes of the drawing stay. The
     anchor keeps its kind: a two-cell anchor gets a second corner for the
     size in pixels, from the sizes of the columns and rows of the sheet. A
-    new `Anchor` puts the top left corner at the corner of the cell. The
-    change returns `ErrChartDrawingShared` when another sheet has the same
-    drawing part, and `ErrChartSettingFixed` for an absolute anchor.
+    new `Anchor` puts the top left corner at the corner of the cell. A
+    drawing part that another sheet also has (after a `CopySheet` in the
+    same workbook) is copied for the sheet first, so the chart of the other
+    sheet stays. The change returns `ErrChartSettingFixed` for an absolute
+    anchor.
   - A chart of an opened file with a two-cell anchor now has the size of
     its cells at each read of `Charts()`: a `SetColumnWidth` or a
     `SetRowHeight` below the chart changes its `Width` or `Height`. Before,
@@ -151,14 +153,15 @@ Callers of these three methods can see a different result than before.
   - `RemoveChart(index)` removes a chart. For a chart of an opened file, the
     anchor goes from the drawing part, and the chart part with its style and
     colour parts goes from the file when nothing else refers to it. Other
-    drawings of the sheet stay. It returns `ErrChartDrawingShared` when
-    another sheet has the same drawing part (a `CopySheet` in the same
-    workbook).
+    drawings of the sheet stay. A drawing part that another sheet also has
+    (after a `CopySheet` in the same workbook) is copied for the sheet
+    first, so the other sheet keeps the chart.
   - Both return a `*ChartUndo`. `ChartUndo.Undo` restores the chart from
     before the edit; for a chart of an opened file it restores the tree of
     the chart part and the parts that a removal or a change of the anchor
-    changed, so the file has its old bytes again. As a `StructuralUndo`, it returns an error, and changes
-    nothing, when the workbook changed after the edit.
+    changed (a copy of a shared drawing part goes again), so the file has
+    its old bytes again. As a `StructuralUndo`, it returns an error, and
+    changes nothing, when the workbook changed after the edit.
   - `Sheet.ChartFromFile(index)` reports whether a chart is a chart of an
     opened file, which has settings that `SetChart` cannot change.
   - A sheet that shows the same chart part as another sheet (a `CopySheet`
@@ -166,6 +169,24 @@ Callers of these three methods can see a different result than before.
     `Charts()` at once.
   - `ooxml.RemoveSheetChart` does the removal on the opaque entries, and
     `ooxml.SheetChartRef.DrawingPath` gives the drawing part of a chart.
+- **Charts of an opened file follow structural edits and sheet renames.**
+  - The series references of the charts of a file follow `InsertRows`,
+    `DeleteRows`, `InsertCols`, `DeleteCols` and `SetSheetName`, as the
+    references of the charts that `AddChart` made do. The change is written
+    into the chart part; its other content stays.
+  - The anchors of the drawing part of the edited sheet move as Excel moves
+    them: a two-cell anchor moves and sizes with its cells, a two-cell
+    anchor with `editAs="oneCell"` and a one-cell anchor move with their top
+    left cell, and an `editAs="absolute"` anchor and an absolute anchor stay.
+    This is true for all objects of the drawing (charts, images, shapes):
+    before this change they stayed at the same row and column numbers while
+    the cells moved.
+  - A drawing part that another sheet also has (a `CopySheet` in the same
+    workbook) is copied for the edited sheet first, so the other sheet does
+    not move.
+  - `StructuralUndo.Undo` restores the drawing and chart parts.
+  - `ooxml.ShiftDrawingAnchors` and `ooxml.SheetDrawingPaths` do the work on
+    the parts.
 
 ### Web editor
 

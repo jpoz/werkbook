@@ -808,9 +808,10 @@ type ChartSeriesSpec = {
     file is written to the anchor of the chart in the drawing part of the
     file; the other drawings of the sheet stay. A new cell puts the top left
     corner of the chart at the corner of the cell. `width` and `height` are
-    above 0. The change fails when another sheet shows the same drawing part
-    (a copy of the sheet in the same workbook), and for an anchor of the
-    file that has no cell (an absolute anchor).
+    above 0. When another sheet shows the same drawing part (a copy of the
+    sheet in the same workbook), the sheet gets a drawing part of its own
+    first, so the chart of the other sheet stays. The change fails for an
+    anchor of the file that has no cell (an absolute anchor).
   - The UI makes the same call for a drag of a chart and for a drag of one
     of the handles of the selected chart. The top left corner of a chart is
     the corner of a cell, so a move and a drag of the top or the left edge
@@ -820,9 +821,10 @@ type ChartSeriesSpec = {
   - A call that fails changes no chart and makes no undo step.
 - `removeChart` removes a chart as one undo step with the label
   `Remove chart`. The charts after it get a lower `index`. For a chart of an
-  opened file, the other drawings of the sheet stay; the call fails when
-  another sheet shows the same drawing part (a copy of the sheet in the same
-  workbook).
+  opened file, the other drawings of the sheet stay. When another sheet
+  shows the same drawing part (a copy of the sheet in the same workbook),
+  the sheet gets a drawing part of its own first, so the other sheet keeps
+  the chart.
 - An undo of a chart step gives the file the chart part that it had: a file
   that is saved after an edit and its undo has the bytes of the chart parts
   from before the edit. `undo()` and `redo()` of a chart step return

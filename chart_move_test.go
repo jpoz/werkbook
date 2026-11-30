@@ -1,7 +1,6 @@
 package werkbook_test
 
 import (
-	"errors"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -196,6 +195,10 @@ func TestSetChartMovesAChartOfASavedFile(t *testing.T) {
 	}
 }
 
+// TestSetChartMoveOfSharedDrawing checks a change of the anchor and the size
+// of a chart whose drawing part another sheet also has (a copy of the
+// sheet): the sheet gets a drawing part of its own, the chart of the copy
+// stays, and the undo gives the file from before the change.
 func TestSetChartMoveOfSharedDrawing(t *testing.T) {
 	file := filepath.Join("testdata", "charts", "libreoffice", "basic.xlsx")
 	f, err := werkbook.Open(file)
@@ -210,24 +213,108 @@ func TestSetChartMoveOfSharedDrawing(t *testing.T) {
 		t.Skip("CopySheet does not share the drawing part")
 	}
 	before := s.Charts()
-	moves := map[string]func(c *werkbook.Chart){
-		"anchor": func(c *werkbook.Chart) { c.Anchor = "Z99" },
-		"size":   func(c *werkbook.Chart) { c.Width++ },
+	orig := zipEntries(t, saveChartFile(t, f))
+
+	want := append([]werkbook.Chart(nil), before...)
+	want[0].Anchor = "Z99"
+	want[0].Width += 40
+	u, err := s.SetChart(0, want[0])
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, move := range moves {
-		c := s.Charts()[0]
-		// A setting of the chart part with the move: the error leaves it too.
-		c.Title = "Not written"
-		move(&c)
-		if _, err := s.SetChart(0, c); !errors.Is(err, werkbook.ErrChartDrawingShared) {
-			t.Errorf("change of the %s: error = %v, want ErrChartDrawingShared", name, err)
+	if got := s.Charts(); !reflect.DeepEqual(got, want) {
+		t.Errorf("charts after the move:\n got %+v\nwant %+v", got, want)
+	}
+	if got := f.Sheet("Copy").Charts(); !reflect.DeepEqual(got, before) {
+		t.Errorf("charts of the copy after the move:\n got %+v\nwant %+v", got, before)
+	}
+	path := requireChartsAfterSave(t, f, map[string][]werkbook.Chart{s.Name(): want, "Copy": before})
+	if got, n := len(drawingParts(zipEntries(t, path))), len(drawingParts(orig)); got != n+1 {
+		t.Errorf("%d drawing parts after the move, want %d: one more for the sheet", got, n+1)
+	}
+
+	// An error after the copy of the drawing part leaves the file as it is:
+	// the copy of the sheet has the shared part again after the undo, and a
+	// size that is not valid changes nothing.
+	if err := u.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	bad := before[0]
+	bad.Anchor = "B2"
+	bad.Width = 0
+	if _, err := s.SetChart(0, bad); err == nil {
+		t.Error("SetChart with the width 0: no error")
+	}
+	if got := s.Charts(); !reflect.DeepEqual(got, before) {
+		t.Errorf("charts after the undo:\n got %+v\nwant %+v", got, before)
+	}
+	if got := f.Sheet("Copy").Charts(); !reflect.DeepEqual(got, before) {
+		t.Errorf("charts of the copy after the undo:\n got %+v\nwant %+v", got, before)
+	}
+	if got := zipEntries(t, saveChartFile(t, f)); !reflect.DeepEqual(got, orig) {
+		t.Error("the file after the undo is not the file from before the move")
+	}
+}
+
+// TestMovedFileChartFollowsRows checks a move of a chart of an opened file
+// together with an insert of rows: the chart follows the rows from its new
+// place, a move after the insert starts from the place that the insert
+// gave, and the undos in reverse order give the file from before.
+func TestMovedFileChartFollowsRows(t *testing.T) {
+	_, f := openChartCorpus(t, "basic.xlsx")
+	s := f.Sheet("Sheet1")
+	before := s.Charts()
+	orig := zipEntries(t, saveChartFile(t, f))
+
+	// The first chart of the file is at E2 and the second at E20.
+	c := before[0]
+	c.Anchor = "C30"
+	c.Width += 24
+	move, err := s.SetChart(0, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insert, err := s.InsertRows(25, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := s.Charts()
+	if after[0].Anchor != "C33" || after[0].Width != c.Width || after[0].Height != c.Height {
+		t.Errorf("moved chart after an insert above it: %s %dx%d, want C33 %dx%d",
+			after[0].Anchor, after[0].Width, after[0].Height, c.Width, c.Height)
+	}
+	if after[1].Anchor != before[1].Anchor {
+		t.Errorf("chart above the insert is at %s, want %s", after[1].Anchor, before[1].Anchor)
+	}
+	requireChartsAfterSave(t, f, map[string][]werkbook.Chart{"Sheet1": after})
+
+	// The undo of the move is not valid before the undo of the insert.
+	if err := move.Undo(); err == nil {
+		t.Fatal("undo of the move with the insert after it: no error")
+	}
+
+	c = after[0]
+	c.Anchor = "G4"
+	c.Height += 15
+	second, err := s.SetChart(0, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Charts()[0]; !reflect.DeepEqual(got, c) {
+		t.Errorf("chart after the second move:\n got %+v\nwant %+v", got, c)
+	}
+	requireChartsAfterSave(t, f, map[string][]werkbook.Chart{"Sheet1": s.Charts()})
+
+	for _, undo := range []func() error{second.Undo, insert.Undo, move.Undo} {
+		if err := undo(); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if got := s.Charts(); !reflect.DeepEqual(got, before) {
-		t.Errorf("charts after the errors:\n got %+v\nwant %+v", got, before)
+		t.Errorf("charts after the undos:\n got %+v\nwant %+v", got, before)
 	}
-	if got := f.Sheet("Copy").Charts(); !reflect.DeepEqual(got, before) {
-		t.Errorf("charts of the copy after the errors:\n got %+v\nwant %+v", got, before)
+	if got := zipEntries(t, saveChartFile(t, f)); !reflect.DeepEqual(got, orig) {
+		t.Error("the file after the undos is not the file from before the edits")
 	}
 }
 
@@ -259,5 +346,68 @@ func TestSizeOfAFileChartFollowsItsCells(t *testing.T) {
 	}
 	if reopened := reopen(t, f).Sheet(s.Name()).Charts()[0]; !reflect.DeepEqual(reopened, got) {
 		t.Errorf("reopened chart = %+v, want %+v", reopened, got)
+	}
+}
+
+// TestChartUndoAfterAnUndoneInsert checks the undo of a chart edit that
+// left the tree of the chart part in the file, after an insert of rows and
+// its undo. The insert changes the references of that tree in place, so the
+// tree is not undo data of the chart edit: the undo of the chart edit must
+// not bring the changed references back.
+func TestChartUndoAfterAnUndoneInsert(t *testing.T) {
+	edits := map[string]func(t *testing.T, s *werkbook.Sheet) *werkbook.ChartUndo{
+		"move": func(t *testing.T, s *werkbook.Sheet) *werkbook.ChartUndo {
+			c := s.Charts()[0]
+			c.Anchor = "C30"
+			u, err := s.SetChart(0, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return u
+		},
+		// The copy of the sheet shows the chart part too, so the part stays.
+		"removal": func(t *testing.T, s *werkbook.Sheet) *werkbook.ChartUndo {
+			u, err := s.RemoveChart(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return u
+		},
+	}
+	for name, edit := range edits {
+		t.Run(name, func(t *testing.T) {
+			_, f := openChartCorpus(t, "basic.xlsx")
+			s := f.Sheet("Sheet1")
+			if _, err := f.CopySheet("Sheet1", "Copy"); err != nil {
+				t.Fatalf("CopySheet: %v", err)
+			}
+			before := s.Charts()
+			orig := zipEntries(t, saveChartFile(t, f))
+
+			u := edit(t, s)
+			// The rows are above the cells of the series.
+			insert, err := s.InsertRows(1, 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Charts()[0].Series[0].Values; got == before[0].Series[0].Values {
+				t.Fatalf("values after the insert = %q: the insert did not change them", got)
+			}
+			if err := insert.Undo(); err != nil {
+				t.Fatal(err)
+			}
+			if err := u.Undo(); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Charts(); !reflect.DeepEqual(got, before) {
+				t.Errorf("charts after the undos:\n got %+v\nwant %+v", got, before)
+			}
+			if got := f.Sheet("Copy").Charts(); !reflect.DeepEqual(got, before) {
+				t.Errorf("charts of the copy after the undos:\n got %+v\nwant %+v", got, before)
+			}
+			if got := zipEntries(t, saveChartFile(t, f)); !reflect.DeepEqual(got, orig) {
+				t.Error("the file after the undos is not the file from before the edits")
+			}
+		})
 	}
 }
