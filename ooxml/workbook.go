@@ -133,6 +133,9 @@ type WorkbookData struct {
 	StyleRootAttrs     []RawAttr
 	StyleExtraElements []RawElement
 	Tables         []TableDef    // table definitions parsed from xl/tables/table*.xml
+	// Charts are the charts that the writer makes as new chart parts. The
+	// reader leaves it empty: the charts of a file stay in OpaqueEntries.
+	Charts         []ChartDef
 	DefinedNames   []DefinedName // named ranges/formulas from <definedNames>
 	OpaqueEntries  []OpaqueEntry
 	ExtraRels      []OpaqueRel

@@ -172,9 +172,9 @@ web-smoke: web ## Build the in-browser editor and run the Node smoke test of the
 	$(call print_success,Smoke test passed)
 
 .PHONY: web-run
-web-run: web ## Build the in-browser editor and serve it on http://localhost:8080
+web-run: web ## Build the in-browser editor and serve it on http://localhost:8080, with rebuild and page reload on change
 	$(call print_stage,Starting werkbook-web)
-	bin/werkbook-web
+	bin/werkbook-web -dev cmd/web/static -watch .
 
 .PHONY: clean
 clean: ## Remove generated artifacts

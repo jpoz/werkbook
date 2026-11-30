@@ -42,17 +42,32 @@ const notBuiltMessage = "%s is not built.\n\n" +
 func main() {
 	addr := flag.String("addr", "localhost:8080", "address to listen on")
 	dev := flag.String("dev", "", "serve the static files from this `dir` instead of the embedded copy")
+	watch := flag.String("watch", "", "with -dev: the repository root `dir`; build werkbook.wasm again when a Go file changes, and reload the open pages when a static file changes")
 	flag.Parse()
 
-	if err := run(*addr, *dev); err != nil {
+	if err := run(*addr, *dev, *watch); err != nil {
 		log.Fatalf("werkbook-web: %v", err)
 	}
 }
 
-func run(addr, devDir string) error {
+func run(addr, devDir, watchRoot string) error {
+	if watchRoot != "" && devDir == "" {
+		return errors.New("-watch needs -dev: the embedded static files cannot change")
+	}
 	fsys, source, err := staticFS(devDir)
 	if err != nil {
 		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	handler := newHandler(fsys)
+	if watchRoot != "" {
+		if handler, err = startDevReload(ctx, fsys, devDir, watchRoot); err != nil {
+			return err
+		}
+		source += " (with reload on change)"
 	}
 
 	ln, err := net.Listen("tcp", addr)
@@ -60,12 +75,9 @@ func run(addr, devDir string) error {
 		return err
 	}
 	srv := &http.Server{
-		Handler:           newHandler(fsys),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()

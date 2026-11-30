@@ -73,7 +73,7 @@ function assertHistory(h) {
 function checksS0(wb) {
   check("S0 each function exists", () => {
     const names = [
-      "version", "newWorkbook", "open", "sheets", "getRange", "sheetMeta",
+      "version", "newWorkbook", "open", "sheets", "getRange", "sheetMeta", "charts", "examples", "openExample",
       "setCell", "setCells", "addSheet", "renameSheet", "deleteSheet", "save",
     ];
     for (const n of names) assert.equal(typeof wb[n], "function", `${n} is missing`);
@@ -81,6 +81,21 @@ function checksS0(wb) {
 
   check("S0 version", () => {
     assert.equal(typeof ok(wb.version()).version, "string");
+  });
+
+  check("examples open with charts, and an unknown id keeps the workbook", () => {
+    const list = ok(wb.examples()).examples;
+    assert.ok(list.length >= 6);
+    for (const ex of list) {
+      assert.ok(ex.id && ex.title && ex.description && ex.fileName.endsWith(".xlsx"), JSON.stringify(ex));
+      const r = ok(wb.openExample(ex.id));
+      assert.equal(r.history.canUndo, false);
+      const charts = ok(wb.charts(r.sheets[0].name)).charts;
+      assert.ok(charts.length >= 1, `${ex.id} has no chart`);
+      assert.ok(charts[0].series[0].values.some((v) => typeof v === "number"));
+    }
+    assert.equal(wb.openExample("nope").ok, false);
+    assert.equal(ok(wb.sheets()).sheets[0].name, "Grades");
   });
 
   check("S0 newWorkbook gives one empty sheet", () => {
@@ -118,6 +133,11 @@ function checksS0(wb) {
     assert.equal(typeof r.colWidths, "object");
     assert.equal(typeof r.rowHeights, "object");
     assert.ok(Array.isArray(r.merges));
+  });
+
+  check("charts of a sheet with no chart", () => {
+    assert.deepEqual(ok(wb.charts("Sheet1")).charts, []);
+    assert.equal(wb.charts("Nope").ok, false);
   });
 
   check("S0 addSheet, renameSheet, deleteSheet", () => {

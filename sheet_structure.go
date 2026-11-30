@@ -53,6 +53,7 @@ type StructuralUndo struct {
 	definedNames []formula.DefinedNameInfo
 	tables       []formula.TableInfo
 	tableDefs    []Table
+	charts       map[*Sheet][]Chart
 	spillAnchors map[cellKey]spillAnchorState
 
 	frozenRows, frozenCols int
@@ -174,6 +175,7 @@ func (s *Sheet) applyAxisEdit(cols bool, at, count int, del bool) (*StructuralUn
 		definedNames: append([]formula.DefinedNameInfo(nil), f.definedNames...),
 		tables:       f.tables,
 		tableDefs:    f.tableDefs,
+		charts:       f.snapshotCharts(),
 		spillAnchors: s.copySpillAnchors(),
 		frozenRows:   s.frozenRows,
 		frozenCols:   s.frozenCols,
@@ -248,6 +250,10 @@ func (s *Sheet) applyAxisEdit(cols bool, at, count int, del bool) (*StructuralUn
 	// (f) Spill ranges move with their anchors.
 	s.shiftSpillAnchors(e)
 
+	// (g) Charts: series references in all sheets, and the anchors of the
+	// charts of this sheet.
+	f.shiftCharts(s, e)
+
 	// The frozen pane is the span 1..n of rows or columns: an insert in it
 	// makes it larger and a delete in it makes it smaller.
 	if cols {
@@ -320,6 +326,9 @@ func (u *StructuralUndo) Undo() error {
 	f.definedNames = u.definedNames
 	f.tables = u.tables
 	f.tableDefs = u.tableDefs
+	for sh, charts := range u.charts {
+		sh.charts = charts
+	}
 	s.spill.anchors = make(map[cellKey]*spillAnchorState, len(u.spillAnchors))
 	for key, state := range u.spillAnchors {
 		st := state
