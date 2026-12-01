@@ -23,6 +23,7 @@ import * as format from './format.js';
 import * as sort from './sort.js';
 import * as find from './find.js';
 import * as charts from './charts.js';
+import * as chartedit from './chartedit.js';
 
 const modules = [
   // Base modules.
@@ -46,6 +47,7 @@ const modules = [
   ['sort', sort],
   ['find', find],
   ['charts', charts],
+  ['chartedit', chartedit],
 ];
 
 for (const [name, mod] of modules) {

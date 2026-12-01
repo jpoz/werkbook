@@ -1,0 +1,190 @@
+/* Chart editing (chartedit.js): the selected chart and the panel with its
+   settings. */
+
+/* #overlay takes no mouse events. A chart takes them when the engine can
+   change charts, so a click selects the chart and a drag moves it. */
+#chart-layer.editable .chart-frame {
+  pointer-events: auto;
+  cursor: move;
+}
+/* The selected chart shows above a chart that covers a part of it. */
+.chart-frame.selected {
+  z-index: 1;
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+/* The chart that follows the pointer in a move. */
+.chart-frame.dragging {
+  opacity: 0.75;
+  box-shadow: var(--shadow);
+}
+
+/* The box of the selected chart with the eight handles that change its
+   size. It is not in the frame of the chart: the frame cuts its content. In
+   a move it is the dashed border at the cell where the chart goes. */
+.chart-handles {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+}
+.chart-handles.ghost {
+  border: 2px dashed var(--accent);
+}
+.chart-handles.ghost .ce-handle { display: none; }
+.ce-handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: -5px 0 0 -5px;
+  box-sizing: border-box;
+  background: var(--panel-bg);
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  pointer-events: auto;
+}
+.ce-handle[data-handle^="n"] { top: 0; }
+.ce-handle[data-handle^="s"] { top: 100%; }
+.ce-handle[data-handle="e"],
+.ce-handle[data-handle="w"] { top: 50%; }
+.ce-handle[data-handle$="w"] { left: 0; }
+.ce-handle[data-handle$="e"] { left: 100%; }
+.ce-handle[data-handle="n"],
+.ce-handle[data-handle="s"] { left: 50%; }
+.ce-handle[data-handle="n"],
+.ce-handle[data-handle="s"] { cursor: ns-resize; }
+.ce-handle[data-handle="e"],
+.ce-handle[data-handle="w"] { cursor: ew-resize; }
+.ce-handle[data-handle="nw"],
+.ce-handle[data-handle="se"] { cursor: nwse-resize; }
+.ce-handle[data-handle="ne"],
+.ce-handle[data-handle="sw"] { cursor: nesw-resize; }
+
+/* In a drag the cursor of the drag shows over each node, and the panel lets
+   the sheet below it show and takes no mouse events. */
+html[data-chart-drag] * { cursor: var(--chart-drag-cursor, move) !important; }
+html[data-chart-drag] #chart-panel {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+#chart-panel {
+  position: fixed;
+  top: 96px;
+  right: 24px;
+  z-index: 11;
+  width: min(280px, calc(100vw - 16px));
+  max-height: calc(100vh - 150px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+/* The panel scrolls: its parts keep their height. */
+#chart-panel > * { flex-shrink: 0; }
+#chart-panel[data-side="left"] {
+  right: auto;
+  left: 24px;
+}
+
+/* The panel belongs to the editor screen. */
+body:not([data-state="editor"]) #chart-panel { display: none; }
+
+#chart-panel h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ce-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ce-head,
+.ce-series > .ce-row {
+  justify-content: space-between;
+}
+.ce-foot {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.ce-place { align-items: flex-end; }
+.ce-place .ce-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.ce-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#chart-panel input,
+#chart-panel select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 28px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--sheet-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 3px 7px;
+}
+#chart-panel input:focus,
+#chart-panel select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+#chart-panel input:disabled,
+#chart-panel select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ce-note {
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  background: var(--accent-soft);
+  border-radius: 5px;
+}
+
+.ce-series-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ce-series {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.ce-series-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+#chart-panel .btn.ce-small {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+#chart-panel .btn.link.ce-small { padding: 0 2px; }

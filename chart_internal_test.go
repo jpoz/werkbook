@@ -34,9 +34,10 @@ func readZip(t *testing.T, path string) map[string][]byte {
 }
 
 // TestFileChartEditIsWrittenToItsPartOnly changes the chart part of a chart
-// of an opened file. No public function does this yet; the test proves the
-// path from the tree of a chart part to the saved file: the save writes the
-// changed part, and each other part of the file is the part of the source.
+// of an opened file through its tree, below Sheet.SetChart. The test proves
+// the path from the tree of a chart part to the saved file: the save writes
+// the changed part, and each other part of the file is the part of the
+// source.
 func TestFileChartEditIsWrittenToItsPartOnly(t *testing.T) {
 	var files []string
 	err := filepath.WalkDir(filepath.Join("testdata", "charts"), func(path string, d fs.DirEntry, err error) error {
