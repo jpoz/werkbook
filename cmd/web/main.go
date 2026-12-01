@@ -1,11 +1,10 @@
-// Command web serves the in-browser XLSX editor. The werkbook library runs in
-// the browser as WebAssembly; this server only serves static files. See
-// README.md in this directory.
+// Command web serves the in-browser XLSX editor of the package web. The
+// werkbook library runs in the browser as WebAssembly; this server only
+// serves static files. See web/README.md.
 package main
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -20,13 +19,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
-)
 
-// The directory is embedded, not the build outputs in it. This keeps
-// "go build ./..." valid when werkbook.wasm is not built.
-//
-//go:embed static
-var embedded embed.FS
+	"github.com/jpoz/werkbook/web"
+)
 
 // buildOutputs are the static files that "make web" makes. They are not in
 // the repository, so a request for one of them can fail on a new checkout.
@@ -110,11 +105,7 @@ func run(addr, devDir, watchRoot string) error {
 // staticFS returns the file system to serve and a description for the log.
 func staticFS(devDir string) (fs.FS, string, error) {
 	if devDir == "" {
-		sub, err := fs.Sub(embedded, "static")
-		if err != nil {
-			return nil, "", err
-		}
-		return sub, "embedded static files", nil
+		return web.Static(), "embedded static files", nil
 	}
 	info, err := os.Stat(devDir)
 	if err != nil {

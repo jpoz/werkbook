@@ -75,7 +75,7 @@ Callers of these three methods can see a different result than before.
   border: the top left corner goes to the nearest cell corner, and one drag
   is one undo step. For a chart of an opened file the type and the number
   of series cannot change. See "Contract additions: charts" in
-  `cmd/web/README.md`.
+  `web/README.md`.
   The start screen has six example workbooks that open with one click
   (`examples`, `openExample`). `make web-run` now builds `werkbook.wasm`
   again when a Go file changes and reloads the open pages when a static
@@ -83,13 +83,13 @@ Callers of these three methods can see a different result than before.
   The editor keeps the workbook and the view of each tab in the browser
   (IndexedDB and `sessionStorage`), so a load of the page shows them again:
   a reload by the user, the reload of `make web-run`, or a new visit. The
-  undo history is not kept. See "Local state" in `cmd/web/README.md`.
+  undo history is not kept. See "Local state" in `web/README.md`.
   The editor imports a CSV file into the open workbook: the button "Import
   CSV" next to the sheet tabs, or a drop of the file on the editor. The data
   goes to a new sheet, or to the sheet on screen from the first cell of the
   selection. One import is one undo step (`importCSVSheet`, `importCSV`).
   The separator (comma, semicolon, tab or vertical bar) is found from the
-  text. See "Contract additions: import" in `cmd/web/README.md`.
+  text. See "Contract additions: import" in `web/README.md`.
   The editor has a "Format cells" dialog for the number format of the
   selection: number, currency, percent, scientific, date, time, text, or a
   custom format code, with decimal places, the currency symbol and the form
@@ -98,11 +98,11 @@ Callers of these three methods can see a different result than before.
   the active cell with the format. `setStyle` takes a format code
   (`numFmtCode`); `cellFormat` and `formatPreview` are new. A cell with the
   Text format keeps a number that the user types as text. See "Contract
-  additions: number formats" in `cmd/web/README.md`.
+  additions: number formats" in `web/README.md`.
   Ctrl+K (Cmd+K on a Mac) opens a command panel with the commands of the
   editor: file commands (import a CSV file, download), formats, sort,
   freeze, rows and columns, and sheets. The user types a part of a command
-  name and runs it with Enter. See "Command panel" in `cmd/web/README.md`.
+  name and runs it with Enter. See "Command panel" in `web/README.md`.
 - **Cell snapshots**: `Sheet.SnapshotCell` and `Sheet.RestoreCell` read and
   write the full stored state of one cell (value, formula, formula kind,
   style) through `CellSnapshot`. They are the base for undo and for copy
@@ -217,15 +217,26 @@ Callers of these three methods can see a different result than before.
 
 ### Web editor
 
-- **`cmd/web`**: a web server for an in-browser XLSX editor. The library runs
-  in the browser as WebAssembly; the server only serves static files, and
-  workbook data does not leave the browser. The editor has undo and redo,
+- **`web` and `cmd/web`**: an in-browser XLSX editor (`web`) and a web server
+  for it (`cmd/web`). The library runs in the browser as WebAssembly; the
+  server only serves static files, and workbook data does not leave the
+  browser. The package `web` embeds the files of the editor
+  (`web.Static()`). The editor has undo and redo,
   fill, copy and paste of formulas, function autocomplete with argument
   hints, reference outlines and F4, column and row resize, insert and delete
   of rows and columns, number and cell formats, freeze panes, sort, and find
   and replace. The JavaScript API of the WebAssembly module is in
-  `cmd/web/README.md`. Build it with `make web`; `make web-smoke` runs the
+  `web/README.md`. Build it with `make web`; `make web-smoke` runs the
   contract test in Node.
+- **Engine loader**: `web/static/js/engine.js` loads the WebAssembly
+  module with `loadEngine()` and gives an engine that makes sessions
+  (`engine.createSession()`). Each session has its own workbook, undo
+  history and clipboard, and `close()` frees it. The module does not set
+  `globalThis.werkbook` and does not call `globalThis.onWerkbookReady` any
+  more, and the page does not load `wasm_exec.js` with a `<script>` element:
+  the loader imports it and leaves no `Go`, `process` or `path` global. The
+  loader has no DOM code, so it runs in Node and with no editor. See
+  "JavaScript API contract" in `web/README.md`.
 
 ### Formula engine
 
