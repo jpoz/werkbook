@@ -160,7 +160,7 @@ install: ## Install the wb CLI locally
 web: ## Build the in-browser editor (static/werkbook.wasm, wasm_exec.js, bin/werkbook-web)
 	$(call print_stage,Building werkbook.wasm)
 	GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o cmd/web/static/werkbook.wasm ./cmd/web/wasm
-	cp "$$(go env GOROOT)/lib/wasm/wasm_exec.js" cmd/web/static/wasm_exec.js
+	install -m 0644 "$$(go env GOROOT)/lib/wasm/wasm_exec.js" cmd/web/static/wasm_exec.js
 	$(call print_stage,Building werkbook-web)
 	go build -o bin/werkbook-web ./cmd/web
 	$(call print_success,Built bin/werkbook-web)
@@ -171,10 +171,15 @@ web-smoke: web ## Build the in-browser editor and run the Node smoke test of the
 	node cmd/web/smoke/smoke.mjs cmd/web/static
 	$(call print_success,Smoke test passed)
 
+# WEB_ADDR is the address that web-run listens on. The default is all
+# interfaces, so the editor opens from another host too (for example over
+# Tailscale); set WEB_ADDR=localhost:8080 to keep it on this machine.
+WEB_ADDR ?= :8080
+
 .PHONY: web-run
-web-run: web ## Build the in-browser editor and serve it on http://localhost:8080, with rebuild and page reload on change
+web-run: web ## Build the in-browser editor and serve it on port 8080 of all interfaces (WEB_ADDR), with rebuild and page reload on change
 	$(call print_stage,Starting werkbook-web)
-	bin/werkbook-web -dev cmd/web/static -watch .
+	bin/werkbook-web -addr $(WEB_ADDR) -dev cmd/web/static -watch .
 
 .PHONY: clean
 clean: ## Remove generated artifacts
