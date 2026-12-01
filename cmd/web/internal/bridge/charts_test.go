@@ -554,3 +554,23 @@ func TestChartOfAFileFollowsRowsInTheHistory(t *testing.T) {
 		t.Errorf("charts of the saved file:\n got %s\nwant %s", got, inserted)
 	}
 }
+
+// TestChartsOfAFileGiveNoStructureWarning checks that a sheet with a
+// drawing part has no warning for it: its charts move with rows and
+// columns.
+func TestChartsOfAFileGiveNoStructureWarning(t *testing.T) {
+	s := chartSession(t, werkbook.Chart{
+		Type: werkbook.ChartColumn, Title: "Sales", Anchor: "D3", Width: 300, Height: 200,
+		Series: []werkbook.ChartSeries{{NameRef: "B1", Categories: "A2:A4", Values: "B2:B4"}},
+	})
+	if got := chartsOf(t, s, "Sheet1"); len(got) != 1 || !got[0].Fixed {
+		t.Fatalf("charts of the file = %+v, want one chart of the file", got)
+	}
+	meta, err := s.SheetMeta("Sheet1")
+	if err != nil {
+		t.Fatalf("SheetMeta: %v", err)
+	}
+	if len(meta.Warnings) != 0 {
+		t.Errorf("warnings of a sheet with a chart = %v, want none", meta.Warnings)
+	}
+}

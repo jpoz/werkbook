@@ -43,8 +43,10 @@ Callers of these three methods can see a different result than before.
   and `File.RestoreChangeMark` are for a caller that keeps an undo history
   and reverses later changes itself. All checks run before the first change,
   so an error leaves the workbook unchanged. The passthrough XML of a sheet
-  (conditional formats, data validation, hyperlinks, drawings) is not
-  adjusted; `Sheet.PassthroughElementNames` lists the kinds that a sheet has.
+  (conditional formats, data validation, hyperlinks) is not adjusted;
+  `Sheet.PassthroughElementNames` lists the kinds that a sheet has. The
+  drawing part of a sheet is adjusted (see the charts of an opened file
+  below).
 - **Charts**: `Sheet.AddChart` puts a chart on a sheet, and `Sheet.Charts`
   lists the charts that `AddChart` made. The kinds are `ChartColumn`,
   `ChartBar`, `ChartLine`, `ChartPie` and `ChartScatter`, with a title, axis
@@ -187,6 +189,8 @@ Callers of these three methods can see a different result than before.
   - `StructuralUndo.Undo` restores the drawing and chart parts.
   - `ooxml.ShiftDrawingAnchors` and `ooxml.SheetDrawingPaths` do the work on
     the parts.
+  - The web editor has no warning for drawings and charts at a structural
+    edit any more: `sheetMeta.warnings` does not list them.
 
 ### Web editor
 

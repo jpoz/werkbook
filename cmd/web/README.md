@@ -553,8 +553,10 @@ type StylePatch = {            // only the fields that are present change
 - A structured reference to a table column that a column delete removed
   (`Tbl[Qty]`, `Tbl[[#This Row],[Qty]]`) becomes `#REF!`.
 - Limits of this stage, reported in `sheetMeta.warnings`: conditional formats,
-  data validation, hyperlinks, filters, drawings and charts are kept in the
-  file as they are and do **not** move with rows and columns. `warnings` has
+  data validation, hyperlinks, filters, comments and form controls are kept
+  in the file as they are and do **not** move with rows and columns. The
+  charts, images and shapes of the drawing part of a sheet do move, so they
+  are not in `warnings`. `warnings` has
   one short text for each such kind that the sheet has, for example
   `"conditional formats"`. The UI shows one information message at the first
   structural edit of a sheet that has warnings.
@@ -832,8 +834,11 @@ type ChartSeriesSpec = {
 - A chart edit does not start a recalculation.
 - The size of a chart with a two-cell anchor is the size of its cells with
   the default font of Excel (64 x 20 pixels for a cell with no custom size).
-- Charts of an opened file do not move with rows and columns, as the other
-  drawings (see `sheetMeta.warnings`).
+- Charts of an opened file move with rows and columns, as the other objects
+  of the drawing part of the sheet do, and their series references follow
+  their cells and a new name of a sheet. `insertRows`, `deleteRows`,
+  `insertCols`, `deleteCols` and `renameSheet` are the undo steps; their undo
+  gives the chart and drawing parts that the file had.
 
 ## Contract additions: examples
 

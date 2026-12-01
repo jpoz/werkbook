@@ -139,14 +139,15 @@ func (s *Session) structure(label string, c *structureChange) (StructureResult, 
 
 // passthroughWarnings maps the worksheet elements that the library keeps
 // unchanged, and that hold cell addresses or objects at cell positions, to
-// the text of a warning. A structural edit does not move them.
+// the text of a warning. A structural edit does not move them. The drawing
+// part of a sheet (charts, images, shapes) is not in the list: its anchors
+// move with rows and columns.
 var passthroughWarnings = map[string]string{
 	"conditionalFormatting": "conditional formats",
 	"dataValidations":       "data validation",
 	"hyperlinks":            "hyperlinks",
 	"autoFilter":            "filters",
 	"sortState":             "filters",
-	"drawing":               "drawings and charts",
 	"legacyDrawing":         "comments and form controls",
 	"protectedRanges":       "protected ranges",
 	"rowBreaks":             "page breaks",
