@@ -25,11 +25,12 @@ type Sheet struct {
 	extraRels     []ooxml.OpaqueRel
 	// charts are the charts that AddChart made. The charts of an opened
 	// file are in the passthrough drawing part of the sheet.
-	charts []Chart
-	// fileCharts is the display read of the charts of the passthrough
-	// drawing part; nil until loadFileCharts.
-	fileCharts *fileCharts
-	spill      spillOverlay
+	charts []*sheetChart
+	// fileCharts are the charts of the passthrough drawing part, set by
+	// loadFileCharts.
+	fileCharts       []*sheetChart
+	fileChartsLoaded bool
+	spill            spillOverlay
 	// frozenRows and frozenCols are the frozen pane of the sheet view.
 	frozenRows, frozenCols int
 }

@@ -5,6 +5,7 @@
 *.so
 *.dylib
 *.xlsx
+!/testdata/charts/**/*.xlsx
 /wb
 /count_formula_tests
 /bin/
