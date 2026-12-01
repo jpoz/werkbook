@@ -246,7 +246,9 @@ func newWasmBuilder(root, devDir string) (*wasmBuilder, error) {
 // werkbook.wasm that the directory has stays, so the pages keep working.
 func (b *wasmBuilder) build(ctx context.Context) error {
 	tmp := filepath.Join(b.outDir, "werkbook.wasm"+tmpSuffix)
-	defer os.Remove(tmp)
+	// The file is there only when the build did not finish. An error of
+	// the removal is not an error of the build.
+	defer func() { _ = os.Remove(tmp) }()
 	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", tmp, "./cmd/web/wasm")
 	cmd.Dir = b.root
 	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
