@@ -30,7 +30,7 @@ type Chart struct {
 	// and RemoveChart take it.
 	Index int `json:"index"`
 	// Fixed is true for a chart of an opened file: SetChart cannot change
-	// its type, its anchor, its size and the number of its series.
+	// its type and the number of its series.
 	Fixed      bool   `json:"fixed"`
 	Title      string `json:"title"`
 	XAxisTitle string `json:"xAxisTitle"`
@@ -259,7 +259,7 @@ func (s *Session) chartAt(sheet string, index int) (*werkbook.Sheet, werkbook.Ch
 // SetChart gives the chart at index of the charts of a sheet the settings
 // of spec, as one undo step. A spec with the settings that the chart has
 // makes no step. For a chart of an opened file (Chart.Fixed), a change of
-// the type, the anchor, the size or the number of series fails.
+// the type or the number of series fails.
 func (s *Session) SetChart(sheet string, index int, spec ChartSpec) (ChartResult, error) {
 	sh, cur, err := s.chartAt(sheet, index)
 	if err != nil {

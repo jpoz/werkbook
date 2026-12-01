@@ -107,6 +107,9 @@ type sheetChart struct {
 	// refIndex its index in ooxml.SheetChartRefs.
 	path     string
 	refIndex int
+	// fileAnchor is the anchor of a chart of a file, as the drawing part
+	// has it.
+	fileAnchor ooxml.ChartDef
 	// anchor is the cell of the top left corner, for example "E2".
 	anchor        string
 	width, height int // pixels
@@ -172,9 +175,9 @@ func (s *Sheet) Charts() []Chart {
 }
 
 // ChartFromFile reports whether the chart at index in Charts() is a chart
-// of the drawing part of an opened file. SetChart cannot change the type,
-// the anchor, the size and the number of series of such a chart. It is
-// false for a chart that AddChart made and for an index with no chart.
+// of the drawing part of an opened file. SetChart cannot change the type
+// and the number of series of such a chart. It is false for a chart that
+// AddChart made and for an index with no chart.
 func (s *Sheet) ChartFromFile(index int) bool {
 	charts := s.allCharts()
 	return index >= 0 && index < len(charts) && charts[index].fromFile
@@ -261,22 +264,26 @@ func (s *Sheet) chartDataValues(ref string, cache *ooxml.ChartCache) []Value {
 // time. The chart parts are parsed into trees that the file owns from then
 // on (File.chartPart).
 func (s *Sheet) loadFileCharts() []*sheetChart {
-	if s.fileChartsLoaded {
-		return s.fileCharts
-	}
-	s.fileChartsLoaded = true
-	if !s.hasPassthroughDrawing() {
-		return nil
-	}
-	for i, ref := range ooxml.SheetChartRefs(s.extraRels, s.file.opaqueEntries) {
-		part := s.file.chartPart(ref.Path)
-		if part == nil {
-			continue
+	if !s.fileChartsLoaded {
+		s.fileChartsLoaded = true
+		if !s.hasPassthroughDrawing() {
+			return nil
 		}
-		c := &sheetChart{part: part, fromFile: true, path: ref.Path, refIndex: i}
-		c.anchor, _ = CoordinatesToCellName(min(ref.Anchor.Col+1, MaxColumns), min(ref.Anchor.Row+1, MaxRows))
-		c.width, c.height = s.chartPixelSize(ref.Anchor)
-		s.fileCharts = append(s.fileCharts, c)
+		for i, ref := range ooxml.SheetChartRefs(s.extraRels, s.file.opaqueEntries) {
+			part := s.file.chartPart(ref.Path)
+			if part == nil {
+				continue
+			}
+			c := &sheetChart{part: part, fromFile: true, path: ref.Path, refIndex: i, fileAnchor: ref.Anchor}
+			c.anchor, _ = CoordinatesToCellName(min(ref.Anchor.Col+1, MaxColumns), min(ref.Anchor.Row+1, MaxRows))
+			s.fileCharts = append(s.fileCharts, c)
+		}
+	}
+	// The size is not a part of the read: a chart with a two-cell anchor
+	// has the size of its cells, and the columns and rows of the sheet can
+	// have another size at each call.
+	for _, c := range s.fileCharts {
+		c.width, c.height = s.chartPixelSize(c.fileAnchor)
 	}
 	return s.fileCharts
 }
@@ -330,20 +337,43 @@ func (s *Sheet) chartPixelSize(def ooxml.ChartDef) (width, height int) {
 	col1, col2 := def.Col+1, min(def.To.Col, MaxColumns)
 	row1, row2 := def.Row+1, min(def.To.Row, MaxRows)
 	width = max(col2-col1+1, 0) * defaultColPixels
-	for col, w := range s.colWidths {
+	for col := range s.colWidths {
 		if col >= col1 && col <= col2 {
-			width += int(math.Round(w*7+5)) - defaultColPixels
+			width += s.chartColPixels(col) - defaultColPixels
 		}
 	}
 	height = max(row2-row1+1, 0) * defaultRowPixels
-	for num, r := range s.rows {
-		if r.height > 0 && num >= row1 && num <= row2 {
-			height += int(math.Round(r.height*96/72)) - defaultRowPixels
+	if row2-row1 < len(s.rows) {
+		// The usual chart has fewer rows than the sheet has rows with cells.
+		for num := row1; num <= row2; num++ {
+			height += s.chartRowPixels(num) - defaultRowPixels
+		}
+	} else {
+		for num := range s.rows {
+			if num >= row1 && num <= row2 {
+				height += s.chartRowPixels(num) - defaultRowPixels
+			}
 		}
 	}
 	width += int((def.To.ColOff - def.ColOff) / emuPerPixel)
 	height += int((def.To.RowOff - def.RowOff) / emuPerPixel)
 	return max(width, 0), max(height, 0)
+}
+
+// chartColPixels returns the width of a 1-based column in pixels.
+func (s *Sheet) chartColPixels(col int) int {
+	if w, ok := s.colWidths[col]; ok {
+		return int(math.Round(w*7 + 5))
+	}
+	return defaultColPixels
+}
+
+// chartRowPixels returns the height of a 1-based row in pixels.
+func (s *Sheet) chartRowPixels(row int) int {
+	if r := s.rows[row]; r != nil && r.height > 0 {
+		return int(math.Round(r.height * 96 / 72))
+	}
+	return defaultRowPixels
 }
 
 func chartLegendFromPos(pos string) ChartLegend {

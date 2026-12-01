@@ -204,8 +204,6 @@ func TestSetChartOfFileChartFixedSettings(t *testing.T) {
 		before := s.Charts()[0]
 		changes := map[string]func(c *werkbook.Chart){
 			"type":   func(c *werkbook.Chart) { c.Type = "radar" },
-			"anchor": func(c *werkbook.Chart) { c.Anchor = "Z99" },
-			"size":   func(c *werkbook.Chart) { c.Width++ },
 			"series": func(c *werkbook.Chart) { c.Series = append(c.Series, c.Series[0]) },
 		}
 		for name, change := range changes {

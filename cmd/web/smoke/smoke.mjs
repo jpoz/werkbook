@@ -737,9 +737,8 @@ function checksCharts(wb) {
     assert.equal(before[0].fixed, true);
     const spec = chartSpec(before[0]);
     fails(wb.setChart("Charts", 0, { ...spec, type: "line" }), /cannot change/);
-    fails(wb.setChart("Charts", 0, { ...spec, col: spec.col + 1 }), /cannot change/);
-    fails(wb.setChart("Charts", 0, { ...spec, height: spec.height + 1 }), /cannot change/);
     fails(wb.setChart("Charts", 0, { ...spec, series: spec.series.slice(0, 1) }), /cannot change/);
+    fails(wb.setChart("Charts", 0, { ...spec, width: 0 }), /above 0/);
     assert.equal(ok(wb.history()).history.canUndo, false);
 
     spec.title = "Edited in the file";
@@ -754,6 +753,28 @@ function checksCharts(wb) {
     assert.deepEqual([saved[0].title, saved[0].legend, saved[0].series[1].name, saved[0].series[1].nameRef],
       ["Edited in the file", "none", "Costs", ""]);
     assert.deepEqual(saved, edited);
+  });
+
+  check("a chart of an opened file moves and changes its size, as a drag in the UI does", () => {
+    ok(wb.openExample("charts"));
+    ok(wb.open(ok(wb.save()).data));
+    const before = ok(wb.charts("Charts")).charts;
+    const place = (c) => [c.row, c.col, c.width, c.height];
+    const want = [before[1].row + 7, before[1].col + 2, before[1].width + 61, before[1].height - 23];
+    const [row, col, width, height] = want;
+    const r = ok(wb.setChart("Charts", 1, { ...chartSpec(before[1]), row, col, width, height }));
+    assertHistory(r.history);
+    assert.equal(r.history.undoLabel, "Edit chart");
+    const moved = ok(wb.charts("Charts")).charts;
+    assert.deepEqual(place(moved[1]), want);
+    // Only the place of the chart changed.
+    assert.deepEqual(moved.map((c, i) => (i === 1 ? { ...c, row: before[1].row, col: before[1].col, width: before[1].width, height: before[1].height } : c)), before);
+    ok(wb.undo());
+    assert.deepEqual(ok(wb.charts("Charts")).charts, before);
+    ok(wb.redo());
+    assert.deepEqual(ok(wb.charts("Charts")).charts, moved);
+    ok(wb.open(ok(wb.save()).data));
+    assert.deepEqual(ok(wb.charts("Charts")).charts, moved);
   });
 }
 

@@ -266,8 +266,6 @@ func TestSetChartOfAChartOfAFile(t *testing.T) {
 	// The settings that are fixed give an error and no step.
 	fixed := map[string]func(*ChartSpec){
 		"type":   func(c *ChartSpec) { c.Type = "line" },
-		"anchor": func(c *ChartSpec) { c.Row++ },
-		"size":   func(c *ChartSpec) { c.Width += 10 },
 		"series": func(c *ChartSpec) { c.Series = append(c.Series, c.Series[0]) },
 	}
 	for name, change := range fixed {
@@ -435,5 +433,67 @@ func TestChartEditErrors(t *testing.T) {
 	}
 	if s.History().CanUndo || chartsJSON(t, s, "Charts") != before {
 		t.Error("a call that failed changed the charts or the history")
+	}
+}
+
+// TestSetChartMovesAChartOfAFile checks a change of the anchor and the
+// size of a chart of an opened file, as the UI makes it with the mouse:
+// one step, with an undo and a redo, and the place in the saved file.
+func TestSetChartMovesAChartOfAFile(t *testing.T) {
+	s := chartSession(t, werkbook.Chart{
+		Type: werkbook.ChartColumn, Title: "Sales", Anchor: "D3", Width: 300, Height: 200,
+		Series: []werkbook.ChartSeries{{NameRef: "B1", Categories: "A2:A4", Values: "B2:B4"}},
+	})
+	before := chartsJSON(t, s, "Sheet1")
+	spec := specOf(chartsOf(t, s, "Sheet1")[0])
+	spec.Row, spec.Col, spec.Width, spec.Height = 12, 2, 420, 260
+	res, err := s.SetChart("Sheet1", 0, spec)
+	if err != nil {
+		t.Fatalf("SetChart: %v", err)
+	}
+	if !res.History.CanUndo || res.History.UndoLabel != "Edit chart" {
+		t.Fatalf("history after the move = %+v", res.History)
+	}
+	place := func(s *Session) [4]int {
+		c := chartsOf(t, s, "Sheet1")[0]
+		return [4]int{c.Row, c.Col, c.Width, c.Height}
+	}
+	want := [4]int{12, 2, 420, 260}
+	if got := place(s); got != want {
+		t.Fatalf("place after the move = %v, want %v", got, want)
+	}
+	moved := chartsJSON(t, s, "Sheet1")
+
+	if _, err := s.Undo(); err != nil {
+		t.Fatalf("Undo: %v", err)
+	}
+	if got := chartsJSON(t, s, "Sheet1"); got != before {
+		t.Errorf("charts after the undo:\n got %s\nwant %s", got, before)
+	}
+	if _, err := s.Redo(); err != nil {
+		t.Fatalf("Redo: %v", err)
+	}
+	if got := chartsJSON(t, s, "Sheet1"); got != moved {
+		t.Errorf("charts after the redo:\n got %s\nwant %s", got, moved)
+	}
+	data, err := s.Save()
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reopened := NewSession()
+	if _, err := reopened.Open(data); err != nil {
+		t.Fatalf("Open of the saved file: %v", err)
+	}
+	if got := place(reopened); got != want {
+		t.Errorf("place in the saved file = %v, want %v", got, want)
+	}
+
+	// A size that is not valid changes no chart and makes no step.
+	spec.Width = 0
+	if _, err := s.SetChart("Sheet1", 0, spec); err == nil {
+		t.Error("SetChart with the width 0: no error")
+	}
+	if got := chartsJSON(t, s, "Sheet1"); got != moved {
+		t.Errorf("charts after the error:\n got %s\nwant %s", got, moved)
 	}
 }

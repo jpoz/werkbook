@@ -68,9 +68,12 @@ Callers of these three methods can see a different result than before.
   selects it and opens a panel with its settings: type, title, axis titles,
   legend, position, size, and the name, the categories and the values of
   each series. Each change is one undo step (`setChart`). Delete, or the
-  button of the panel, removes the chart (`removeChart`). For a chart of an
-  opened file the type, the position, the size and the number of series
-  cannot change. See "Contract additions: charts" in `cmd/web/README.md`.
+  button of the panel, removes the chart (`removeChart`). The mouse moves
+  the selected chart and changes its size with the eight handles of its
+  border: the top left corner goes to the nearest cell corner, and one drag
+  is one undo step. For a chart of an opened file the type and the number
+  of series cannot change. See "Contract additions: charts" in
+  `cmd/web/README.md`.
   The start screen has six example workbooks that open with one click
   (`examples`, `openExample`). `make web-run` now builds `werkbook.wasm`
   again when a Go file changes and reloads the open pages when a static
@@ -130,9 +133,21 @@ Callers of these three methods can see a different result than before.
     from `Charts()[index]` are written into its chart part (title, axis
     titles, legend, series names and references); all other content of the
     part stays byte for byte. The cached values of a series whose references
-    change are read again from the cells. A change of the type, the anchor,
-    the size or the number of series of a chart of a file returns
-    `ErrChartSettingFixed`. An error leaves the chart as it was.
+    change are read again from the cells. A change of the type or the
+    number of series of a chart of a file returns `ErrChartSettingFixed`. An
+    error leaves the chart as it was.
+  - A change of `Anchor`, `Width` or `Height` of a chart of an opened file
+    is written to the anchor of the chart in the drawing part of the sheet
+    (`ooxml.SetSheetChartAnchor`); the other bytes of the drawing stay. The
+    anchor keeps its kind: a two-cell anchor gets a second corner for the
+    size in pixels, from the sizes of the columns and rows of the sheet. A
+    new `Anchor` puts the top left corner at the corner of the cell. The
+    change returns `ErrChartDrawingShared` when another sheet has the same
+    drawing part, and `ErrChartSettingFixed` for an absolute anchor.
+  - A chart of an opened file with a two-cell anchor now has the size of
+    its cells at each read of `Charts()`: a `SetColumnWidth` or a
+    `SetRowHeight` below the chart changes its `Width` or `Height`. Before,
+    the chart kept the size of its first read.
   - `RemoveChart(index)` removes a chart. For a chart of an opened file, the
     anchor goes from the drawing part, and the chart part with its style and
     colour parts goes from the file when nothing else refers to it. Other
@@ -141,11 +156,11 @@ Callers of these three methods can see a different result than before.
     workbook).
   - Both return a `*ChartUndo`. `ChartUndo.Undo` restores the chart from
     before the edit; for a chart of an opened file it restores the tree of
-    the chart part and the parts that a removal changed, so the file has its
-    old bytes again. As a `StructuralUndo`, it returns an error, and changes
+    the chart part and the parts that a removal or a change of the anchor
+    changed, so the file has its old bytes again. As a `StructuralUndo`, it returns an error, and changes
     nothing, when the workbook changed after the edit.
   - `Sheet.ChartFromFile(index)` reports whether a chart is a chart of an
-    opened file, which has the settings that `SetChart` cannot change.
+    opened file, which has settings that `SetChart` cannot change.
   - A sheet that shows the same chart part as another sheet (a `CopySheet`
     in the same workbook) now has a `SetChart` of that sheet in its
     `Charts()` at once.

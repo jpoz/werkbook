@@ -714,8 +714,8 @@ type FindOptions = {
 
 ## Contract additions: charts
 
-The editor shows the charts of a sheet, changes their settings and removes
-them. It does not make new charts.
+The editor shows the charts of a sheet, changes their settings, moves them,
+changes their size and removes them. It does not make new charts.
 
 ```ts
 type Chart = {
@@ -723,8 +723,8 @@ type Chart = {
   // another kind (for example "area"); the UI shows a box with a note for it.
   type: string;
   index: number;       // position in the list of the sheet, 0-based; for setChart and removeChart
-  // true for a chart of an opened file: setChart cannot change its type, its
-  // anchor, its size and the number of its series.
+  // true for a chart of an opened file: setChart cannot change its type and
+  // the number of its series.
   fixed: boolean;
   title: string;       // "" = no title; "\n" between the lines of a title
   xAxisTitle: string;  // category axis (X axis of a scatter chart; vertical axis of a bar chart)
@@ -802,8 +802,19 @@ type ChartSeriesSpec = {
   - For a chart of an opened file (`fixed`), only the settings that differ
     are written into the chart part of the file; all other content of the
     part (colours, number formats, data labels) stays as it is. A change of
-    `type`, `row`, `col`, `width`, `height` or the number of series fails
-    (`setting cannot change for a chart of an opened file`).
+    `type` or the number of series fails (`setting cannot change for a chart
+    of an opened file`).
+  - A change of `row`, `col`, `width` or `height` of a chart of an opened
+    file is written to the anchor of the chart in the drawing part of the
+    file; the other drawings of the sheet stay. A new cell puts the top left
+    corner of the chart at the corner of the cell. `width` and `height` are
+    above 0. The change fails when another sheet shows the same drawing part
+    (a copy of the sheet in the same workbook), and for an anchor of the
+    file that has no cell (an absolute anchor).
+  - The UI makes the same call for a drag of a chart and for a drag of one
+    of the handles of the selected chart. The top left corner of a chart is
+    the corner of a cell, so a move and a drag of the top or the left edge
+    go to the nearest cell corner.
   - An object with a field that is not in `ChartSpec` fails (for example a
     `Chart` with its `index`).
   - A call that fails changes no chart and makes no undo step.
