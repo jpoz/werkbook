@@ -28,6 +28,8 @@ import * as chartedit from './chartedit.js';
 import * as csvImport from './import.js';
 import * as formatcells from './formatcells.js';
 import * as palette from './palette.js';
+import * as spill from './spill.js';
+import * as scripting from './scripting.js';
 
 const modules = [
   // Base modules.
@@ -56,6 +58,8 @@ const modules = [
   ['import', csvImport],
   ['formatcells', formatcells],
   ['palette', palette],
+  ['spill', spill],
+  ['scripting', scripting],
 ];
 
 for (const [name, mod] of modules) {

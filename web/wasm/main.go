@@ -68,6 +68,7 @@ func main() {
 		"open":        open,
 		"sheets":      sheets,
 		"getRange":    getRange,
+		"getValues":   getValues,
 		"sheetMeta":   sheetMeta,
 		"charts":      charts,
 		"examples":    examples,
@@ -96,6 +97,7 @@ func main() {
 		"setRowHeight":   setRowHeight,
 		"findEdge":       findEdge,
 		"currentRegion":  currentRegion,
+		"spillRange":     spillRange,
 
 		// Milestone 3.
 		"insertRows": insertRows,
@@ -238,6 +240,22 @@ func getRange(s *bridge.Session, args []js.Value) (any, error) {
 		return nil, err
 	}
 	return map[string][]bridge.Cell{"cells": cells}, nil
+}
+
+func getValues(s *bridge.Session, args []js.Value) (any, error) {
+	sheet, err := argString(args, 0, "sheet")
+	if err != nil {
+		return nil, err
+	}
+	n, err := argInts(args, 1, "row1", "col1", "row2", "col2")
+	if err != nil {
+		return nil, err
+	}
+	values, err := s.GetValues(sheet, n[0], n[1], n[2], n[3])
+	if err != nil {
+		return nil, err
+	}
+	return map[string][][]any{"values": values}, nil
 }
 
 func sheetMeta(s *bridge.Session, args []js.Value) (any, error) {
@@ -588,6 +606,18 @@ func currentRegion(s *bridge.Session, args []js.Value) (any, error) {
 		return nil, err
 	}
 	return s.CurrentRegion(sheet, n[0], n[1])
+}
+
+func spillRange(s *bridge.Session, args []js.Value) (any, error) {
+	sheet, err := argString(args, 0, "sheet")
+	if err != nil {
+		return nil, err
+	}
+	n, err := argInts(args, 1, "row", "col")
+	if err != nil {
+		return nil, err
+	}
+	return s.SpillRange(sheet, n[0], n[1])
 }
 
 // structural wraps one of the four insert and delete methods.

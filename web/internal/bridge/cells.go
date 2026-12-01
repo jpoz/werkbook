@@ -109,7 +109,7 @@ func (s *Session) GetRange(sheet string, row1, col1, row2, col2 int) ([]Cell, er
 				Style:   cellStyle(style),
 			}
 			if f != "" {
-				out.Input = "=" + f
+				out.Input = formulaInput(f)
 			} else {
 				out.Input = inputText(v)
 				// A stored cell with its own value blocks a spill, so a
@@ -167,6 +167,78 @@ func (s *Session) GetRange(sheet string, row1, col1, row2, col2 int) ([]Cell, er
 		return cells[i].Col < cells[j].Col
 	})
 	return cells, nil
+}
+
+// maxValueCells is the largest range that GetValues reads in one call.
+const maxValueCells = 1_000_000
+
+// GetValues returns the values of the inclusive range as rows of columns: a
+// float64, a string, a bool, or nil for an empty cell. An error value is its
+// text ("#N/A"). A formula gives its result and a spilled cell its value.
+// No number format applies. The corners can be given in any order.
+func (s *Session) GetValues(sheet string, row1, col1, row2, col2 int) ([][]any, error) {
+	sh, err := s.sheet(sheet)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := cellRef(row1, col1); err != nil {
+		return nil, err
+	}
+	if _, err := cellRef(row2, col2); err != nil {
+		return nil, err
+	}
+	if row1 > row2 {
+		row1, row2 = row2, row1
+	}
+	if col1 > col2 {
+		col1, col2 = col2, col1
+	}
+	rows, cols := row2-row1+1, col2-col1+1
+	if rows > maxValueCells/cols {
+		return nil, fmt.Errorf("getValues: the range has more than %d cells", maxValueCells)
+	}
+
+	s.ensureCalculated()
+	maxRow, maxCol := s.usedRange(sh)
+	out := make([][]any, rows)
+	for i := range out {
+		line := make([]any, cols)
+		out[i] = line
+		r := row1 + i
+		if r > maxRow {
+			continue // all cells after the used range are empty
+		}
+		for j := range line {
+			c := col1 + j
+			if c > maxCol {
+				break
+			}
+			ref, err := werkbook.CoordinatesToCellName(c, r)
+			if err != nil {
+				continue
+			}
+			v, err := sh.GetValue(ref)
+			if err != nil {
+				return nil, fmt.Errorf("read %s: %w", ref, err)
+			}
+			switch v.Type {
+			case werkbook.TypeNumber:
+				line[j] = v.Number
+			case werkbook.TypeString, werkbook.TypeError:
+				line[j] = v.String
+			case werkbook.TypeBool:
+				line[j] = v.Bool
+			}
+		}
+	}
+	return out, nil
+}
+
+// formulaInput returns the editor text of a formula. A spill reference
+// shows in the operator form that a user types (A1#), also when the formula
+// came from a file, which stores the function form (ANCHORARRAY(A1)).
+func formulaInput(f string) string {
+	return "=" + formula.CollapseAnchorArray(f)
 }
 
 // inSpill reports whether the cell is a follower (not the anchor) of a spill.

@@ -110,6 +110,19 @@ func (p *Parser) parseExpression(minBP int) (Node, error) {
 			continue
 		}
 
+		if tok.Type == TokSpill {
+			// The spill operator binds tighter than all other operators,
+			// so no minBP gate applies: A1:B2# is A1:(B2#) and -A1# is
+			// -(A1#). It is the operator form of ANCHORARRAY, and the AST
+			// has only the function form.
+			if _, ok := left.(*CellRef); !ok {
+				return nil, fmt.Errorf("the spill operator '#' at position %d must follow a cell reference", tok.Pos)
+			}
+			p.advance()
+			left = &FuncCall{Name: "ANCHORARRAY", Args: []Node{left}}
+			continue
+		}
+
 		if tok.Type == TokOp {
 			bp, ok := infixBP[tok.Value]
 			if !ok || bp.left < minBP {

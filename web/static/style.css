@@ -447,6 +447,9 @@ code, pre {
   white-space: pre;
   text-align: left;
 }
+/* A row node groups the cells of a row for the accessibility tree. It has no
+   box: the cells are placed in #cells and in the frozen panes. */
+.grid-row { display: contents; }
 .cell.t-number { text-align: right; }
 .cell.t-bool,
 .cell.t-error { text-align: center; }
@@ -468,6 +471,13 @@ code, pre {
   position: absolute;
   background: var(--accent-soft);
   border: 1px solid var(--accent);
+}
+
+/* The range that the formula of the active cell spills into (js/spill.js). */
+#spill-range {
+  position: absolute;
+  border: 1px solid var(--point);
+  box-shadow: 0 0 0 1px var(--point-soft), 0 1px 4px var(--point-soft);
 }
 
 #active-cell {

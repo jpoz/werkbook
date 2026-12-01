@@ -155,7 +155,19 @@ function build() {
     if (select.value !== 'custom') apply({ numFmt: select.value });
     focusGrid();
   });
-  mount.append(select);
+  // The select is in a label element with the hidden text "Number format".
+  // aria-label gives the accessible name; the label element also gives the
+  // control a name in a tool that reads the name of a select from its
+  // selected option (the option "Custom" is hidden, so the name was empty
+  // for a cell with a custom format).
+  const wrap = document.createElement('label');
+  wrap.className = 'fmt-numfmt';
+  wrap.title = 'Number format';
+  const tag = document.createElement('span');
+  tag.className = 'visually-hidden';
+  tag.textContent = 'Number format';
+  wrap.append(tag, select);
+  mount.append(wrap);
   C.numFmt = select;
   C.all.push(select);
 

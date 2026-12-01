@@ -101,9 +101,19 @@ func (l *Lexer) lexToken() (Token, error) {
 		return l.lexString()
 	}
 
-	// Error literal: #DIV/0!, #N/A, etc.
+	// A '#' starts an error literal (#DIV/0!, #N/A). Directly after a
+	// reference, a '#' that starts no error literal is the spill operator
+	// (A1#): the full array that the formula in A1 spills. The error
+	// literal has priority, so text that had tokens before the operator
+	// existed keeps the same tokens.
 	if ch == '#' {
-		return l.lexError()
+		start := l.pos
+		tok, err := l.lexError()
+		if err != nil && l.prev == TokCellRef && !l.pendInt {
+			l.pos = start + 1
+			return Token{Type: TokSpill, Value: "#", Pos: start}, nil
+		}
+		return tok, err
 	}
 
 	// Array braces.
@@ -575,7 +585,7 @@ func (l *Lexer) skipWhitespaceTracking() {
 // as the left operand of an intersection (i.e. produces a reference).
 func canPrecedeIntersect(t TokenType, _ string) bool {
 	switch t {
-	case TokCellRef, TokRParen:
+	case TokCellRef, TokRParen, TokSpill:
 		return true
 	}
 	return false

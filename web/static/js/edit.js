@@ -431,6 +431,45 @@ function onEditKey(e) {
   }
 }
 
+// syncInputs runs after the text of one input changed: the other input gets
+// the same text, and point mode and the editor size follow.
+function syncInputs(fromBar) {
+  S.edit.source = fromBar ? 'bar' : 'cell';
+  S.edit.point = null;
+  if (fromBar) el.editor.value = el.formula.value;
+  else el.formula.value = el.editor.value;
+  sizeEditor();
+  refreshPoint();
+}
+
+// Typed text can have a tab or a line break character in it. A program that
+// types for the user (an agent, a dictation program, a screen keyboard) can
+// send "Category⇥Spent" as text, with no key event for the Tab key. A tab
+// character then does what the Tab key does and a line break does what Enter
+// does: the edit is committed and the next part of the text goes into the
+// next cell. Without this, the tab character became a part of the cell text.
+// Pasted text is not changed: it goes into the edited cell as it is.
+function onBeforeInput(e) {
+  if (!S.edit || e.isComposing || e.inputType !== 'insertText') return;
+  if (typeof e.data !== 'string' || !/[\t\r\n]/.test(e.data)) return;
+  e.preventDefault();
+  const parts = e.data.split(/(\t|\r\n|\r|\n)/);
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (i % 2) {
+      // A separator: the Tab key or the Enter key.
+      const move = part === '\t' ? () => tabMove(false) : () => enterMove(false);
+      if (!S.edit) move();
+      else if (!commitEdit(move, false)) return; // the write failed: the editor stays open
+    } else if (part) {
+      if (!S.edit && !startEdit('type', '')) return; // a read-only cell
+      const inp = activeInput();
+      inp.setRangeText(part, inp.selectionStart, inp.selectionEnd, 'end');
+      syncInputs(inp === el.formula);
+    }
+  }
+}
+
 export function init() {
   // The outline of the inserted reference is drawn again after each render.
   on('render', () => {
@@ -449,13 +488,10 @@ export function init() {
   });
 
   el.editor.addEventListener('input', () => {
-    if (!S.edit) return;
-    S.edit.source = 'cell';
-    S.edit.point = null;
-    el.formula.value = el.editor.value;
-    sizeEditor();
-    refreshPoint();
+    if (S.edit) syncInputs(false);
   });
+  el.editor.addEventListener('beforeinput', onBeforeInput);
+  el.formula.addEventListener('beforeinput', onBeforeInput);
   // A click in the text makes the arrow keys move the caret.
   for (const input of [el.editor, el.formula]) {
     input.addEventListener('mousedown', () => {
@@ -490,11 +526,7 @@ export function init() {
       updateBars();
       return;
     }
-    S.edit.source = 'bar';
-    S.edit.point = null;
-    el.editor.value = el.formula.value;
-    sizeEditor();
-    refreshPoint();
+    syncInputs(true);
   });
   el.formula.addEventListener('blur', onEditBlur);
   el.formula.addEventListener('keydown', onEditKey);
