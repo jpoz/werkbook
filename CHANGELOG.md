@@ -98,6 +98,26 @@ Callers of these three methods can see a different result than before.
   keeps valid style references. `CopySheet` / `CloneSheetFrom` carry this
   metadata to the new sheet.
 
+- **Chart parts are trees that can change (`ooxml.ChartPart`).** This is the
+  base for chart edits; it adds no edit function to `Sheet` yet.
+  - `ooxml.ParseChartPart` reads a chart part into a tree that keeps the
+    bytes of the source. `ooxml.NewChartPart` makes the part of a new chart.
+    A chart that `AddChart` made and a chart of an opened file now have the
+    same kind of part.
+  - `ChartPart.SetTitle`, `SetAxisTitle`, `SetLegendPos`, `SetSeriesName`,
+    `SetSeriesCategories`, `SetSeriesValues` and `SetSeriesCache` change one
+    setting. Content that the library does not model (colours, number
+    formats, extensions) stays as it is, and a part with one change is the
+    source part in all other bytes.
+  - `ooxml.SheetChartRefs` lists the chart parts and the anchors of the
+    drawing part of a sheet. `ooxml.ChartDef.XML` gives the writer a chart
+    part to write as it is.
+  - Behavior change: `Sheet.Charts` reads the settings of an added chart from
+    its chart part. A title or a series name has no white space at its ends,
+    and a pie chart has no axis titles, before a save as after an open.
+  - `testdata/charts` has workbooks with charts from other applications
+    (LibreOffice at this time); see its `README.md`.
+
 ### Web editor
 
 - **`cmd/web`**: a web server for an in-browser XLSX editor. The library runs

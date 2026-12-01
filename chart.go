@@ -92,21 +92,79 @@ type ChartSeries struct {
 	Values string
 }
 
+// sheetChart is one chart of a sheet: its chart part and its anchor.
+//
+// The chart part is the source of the settings of the chart. A chart that
+// AddChart made and a chart of an opened file have the same kind of part;
+// they are different in the owner of the anchor. The anchor of a chart of a
+// file is in the passthrough drawing part of the sheet, and anchor, width
+// and height are a read of it.
+type sheetChart struct {
+	part *ooxml.ChartPart
+	// fromFile is true for a chart of the drawing part of an opened file.
+	fromFile bool
+	// anchor is the cell of the top left corner, for example "E2".
+	anchor        string
+	width, height int // pixels
+}
+
+// view returns the settings of the chart that Chart models.
+func (c *sheetChart) view() Chart {
+	def := c.part.Def()
+	out := Chart{
+		Type:       ChartType(def.Type),
+		Title:      def.Title,
+		Anchor:     c.anchor,
+		Width:      c.width,
+		Height:     c.height,
+		XAxisTitle: def.XAxisTitle,
+		YAxisTitle: def.YAxisTitle,
+		Legend:     chartLegendFromPos(def.LegendPos),
+	}
+	for _, sd := range def.Series {
+		out.Series = append(out.Series, ChartSeries{
+			Name:       sd.Name,
+			NameRef:    sd.NameRef,
+			Categories: sd.Categories.Formula,
+			Values:     sd.Values.Formula,
+		})
+	}
+	return out
+}
+
+func (c *sheetChart) clone() *sheetChart {
+	out := *c
+	out.part = c.part.Clone()
+	return &out
+}
+
+// allCharts returns the charts of the sheet: the charts that AddChart put
+// on it, or the charts of the drawing part of an opened file.
+func (s *Sheet) allCharts() []*sheetChart {
+	if len(s.charts) > 0 {
+		return s.charts
+	}
+	return s.loadFileCharts()
+}
+
 // Charts returns the charts of the sheet: the charts that AddChart put on
 // it, or the charts of the drawing part of an opened file.
 //
-// The charts of an opened file are a read for display. The library keeps
-// their parts unchanged and writes them back as they are, so the result
-// has only the settings that Chart models: the references are the text of
-// the file, Type can be a kind that AddChart does not make (for example
-// "area"), and Width and Height are the size in pixels with the default
-// font of Excel. These charts do not follow SetSheetName and the insert
-// and delete of rows and columns.
+// The result has the settings that Chart models. For a chart of an opened
+// file, the references are the text of the file, Type can be a kind that
+// AddChart does not make (for example "area"), and Width and Height are
+// the size in pixels with the default font of Excel. These charts do not
+// follow SetSheetName and the insert and delete of rows and columns.
 func (s *Sheet) Charts() []Chart {
-	if len(s.charts) > 0 {
-		return cloneCharts(s.charts)
+	charts := s.allCharts()
+	if len(charts) == 0 {
+		return nil
 	}
-	return cloneCharts(s.loadFileCharts().charts)
+	out := make([]Chart, len(charts))
+	for i, c := range charts {
+		out[i] = c.view()
+	}
+	return out
 }
 
 // ChartSeriesData is the data of one chart series, read from the cells.
@@ -127,52 +185,29 @@ type ChartSeriesData struct {
 // defined name, another workbook) gives the values that the file has
 // cached for it.
 func (s *Sheet) ChartData(index int) ([]ChartSeriesData, error) {
-	charts := s.charts
-	var caches [][]chartSeriesCache
-	if len(charts) == 0 {
-		fc := s.loadFileCharts()
-		charts, caches = fc.charts, fc.caches
-	}
+	charts := s.allCharts()
 	if index < 0 || index >= len(charts) {
 		return nil, fmt.Errorf("chart index %d out of range [0, %d)", index, len(charts))
 	}
-	out := make([]ChartSeriesData, len(charts[index].Series))
-	for i, ser := range charts[index].Series {
-		var cache chartSeriesCache
-		if caches != nil {
-			cache = caches[index][i]
-		}
-		d := ChartSeriesData{Name: ser.Name}
-		if ser.NameRef != "" {
-			if values := s.chartDataValues(ser.NameRef, nil); len(values) == 1 {
+	series := charts[index].part.Def().Series
+	out := make([]ChartSeriesData, len(series))
+	for i, sd := range series {
+		d := ChartSeriesData{Name: sd.Name}
+		if sd.NameRef != "" {
+			if values := s.chartDataValues(sd.NameRef, nil); len(values) == 1 {
 				d.Name = chartCacheText(values[0])
-			} else if cache.name != nil {
-				d.Name = *cache.name
+			} else if sd.NameCache != nil {
+				d.Name = *sd.NameCache
 			}
 		}
-		d.Categories = s.chartDataValues(ser.Categories, cache.categories)
-		if cache.categories != nil {
-			d.CategoryFormat = cache.categories.FormatCode
+		d.Categories = s.chartDataValues(sd.Categories.Formula, sd.Categories.Cache)
+		if sd.Categories.Cache != nil {
+			d.CategoryFormat = sd.Categories.Cache.FormatCode
 		}
-		d.Values = s.chartDataValues(ser.Values, cache.values)
+		d.Values = s.chartDataValues(sd.Values.Formula, sd.Values.Cache)
 		out[i] = d
 	}
 	return out, nil
-}
-
-// chartSeriesCache holds the cached data of one series of a chart of an
-// opened file.
-type chartSeriesCache struct {
-	name       *string
-	categories *ooxml.ChartCache
-	values     *ooxml.ChartCache
-}
-
-// fileCharts are the charts of the drawing part of an opened file, parsed
-// for display, with the cached data of their series.
-type fileCharts struct {
-	charts []Chart
-	caches [][]chartSeriesCache // by chart, then by series
 }
 
 // maxChartCachePoints limits the values that a cache of a file can give,
@@ -209,41 +244,60 @@ func (s *Sheet) chartDataValues(ref string, cache *ooxml.ChartCache) []Value {
 	return values
 }
 
-// loadFileCharts parses the charts of the drawing part of the sheet one
-// time. The parts do not change after the file is opened.
-func (s *Sheet) loadFileCharts() *fileCharts {
-	if s.fileCharts != nil {
+// loadFileCharts reads the charts of the drawing part of the sheet one
+// time. The chart parts are parsed into trees that the file owns from then
+// on (File.chartPart).
+func (s *Sheet) loadFileCharts() []*sheetChart {
+	if s.fileChartsLoaded {
 		return s.fileCharts
 	}
-	fc := &fileCharts{}
-	s.fileCharts = fc
+	s.fileChartsLoaded = true
 	if !s.hasPassthroughDrawing() {
-		return fc
+		return nil
 	}
-	for _, def := range ooxml.ParseSheetCharts(s.extraRels, s.file.opaqueEntries) {
-		c := Chart{
-			Type:       ChartType(def.Type),
-			Title:      def.Title,
-			XAxisTitle: def.XAxisTitle,
-			YAxisTitle: def.YAxisTitle,
-			Legend:     chartLegendFromPos(def.LegendPos),
+	for _, ref := range ooxml.SheetChartRefs(s.extraRels, s.file.opaqueEntries) {
+		part := s.file.chartPart(ref.Path)
+		if part == nil {
+			continue
 		}
-		c.Anchor, _ = CoordinatesToCellName(min(def.Col+1, MaxColumns), min(def.Row+1, MaxRows))
-		c.Width, c.Height = s.chartPixelSize(def)
-		caches := make([]chartSeriesCache, len(def.Series))
-		for i, sd := range def.Series {
-			c.Series = append(c.Series, ChartSeries{
-				Name:       sd.Name,
-				NameRef:    sd.NameRef,
-				Categories: sd.Categories.Formula,
-				Values:     sd.Values.Formula,
-			})
-			caches[i] = chartSeriesCache{name: sd.NameCache, categories: sd.Categories.Cache, values: sd.Values.Cache}
-		}
-		fc.charts = append(fc.charts, c)
-		fc.caches = append(fc.caches, caches)
+		c := &sheetChart{part: part, fromFile: true}
+		c.anchor, _ = CoordinatesToCellName(min(ref.Anchor.Col+1, MaxColumns), min(ref.Anchor.Row+1, MaxRows))
+		c.width, c.height = s.chartPixelSize(ref.Anchor)
+		s.fileCharts = append(s.fileCharts, c)
 	}
-	return fc
+	return s.fileCharts
+}
+
+// chartPart returns the chart part of an opened file at the path of an
+// opaque entry, or nil when the part cannot be read as a chart. The part is
+// parsed one time: the file keeps the tree, and a change to the tree is
+// written by the next save.
+func (f *File) chartPart(path string) *ooxml.ChartPart {
+	if part, ok := f.chartParts[path]; ok {
+		return part
+	}
+	var part *ooxml.ChartPart
+	for i := range f.opaqueEntries {
+		if f.opaqueEntries[i].Path == path {
+			part, _ = ooxml.ParseChartPart(f.opaqueEntries[i].Data)
+			break
+		}
+	}
+	if f.chartParts == nil {
+		f.chartParts = make(map[string]*ooxml.ChartPart)
+	}
+	f.chartParts[path] = part
+	return part
+}
+
+// writeChartParts puts the chart parts that changed after the file was
+// opened into the opaque entries that the writer gets.
+func (f *File) writeChartParts(entries []ooxml.OpaqueEntry) {
+	for i := range entries {
+		if part := f.chartParts[entries[i].Path]; part != nil && part.Modified() {
+			entries[i].Data = part.Bytes()
+		}
+	}
 }
 
 // Cell sizes in pixels of a sheet with the default font of Excel.
@@ -308,9 +362,35 @@ func (s *Sheet) AddChart(c Chart) error {
 	if err != nil {
 		return err
 	}
-	s.charts = append(s.charts, norm)
+	part, err := ooxml.NewChartPart(norm.toDef(), s.file.date1904)
+	if err != nil {
+		return err
+	}
+	s.charts = append(s.charts, &sheetChart{part: part, anchor: norm.Anchor, width: norm.Width, height: norm.Height})
 	s.file.changes++
 	return nil
+}
+
+// toDef returns the settings of a normalized chart for a new chart part.
+// The series have no cached values: the save puts them in a copy of the
+// part.
+func (c Chart) toDef() ooxml.ChartDef {
+	def := ooxml.ChartDef{
+		Type:       string(c.Type),
+		Title:      c.Title,
+		XAxisTitle: c.XAxisTitle,
+		YAxisTitle: c.YAxisTitle,
+		LegendPos:  chartLegendPos(c.Legend),
+	}
+	for _, ser := range c.Series {
+		def.Series = append(def.Series, ooxml.ChartSeriesDef{
+			Name:       ser.Name,
+			NameRef:    ser.NameRef,
+			Categories: ooxml.ChartDataRef{Formula: ser.Categories},
+			Values:     ooxml.ChartDataRef{Formula: ser.Values},
+		})
+	}
+	return def
 }
 
 func (s *Sheet) hasPassthroughDrawing() bool {
@@ -482,27 +562,36 @@ func (f *File) sheetFold(name string) *Sheet {
 	return nil
 }
 
-func cloneCharts(in []Chart) []Chart {
+func cloneSheetCharts(in []*sheetChart) []*sheetChart {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make([]Chart, len(in))
+	out := make([]*sheetChart, len(in))
 	for i, c := range in {
-		out[i] = c
-		out[i].Series = append([]ChartSeries(nil), c.Series...)
+		out[i] = c.clone()
 	}
 	return out
 }
 
-// eachChartRef calls fn for each series reference of the charts and stores
-// the result.
-func eachChartRef(charts []Chart, fn func(ref string) string) {
-	for i := range charts {
-		for j := range charts[i].Series {
-			ser := &charts[i].Series[j]
-			for _, ref := range []*string{&ser.NameRef, &ser.Categories, &ser.Values} {
-				if *ref != "" {
-					*ref = fn(*ref)
+// eachChartRef calls fn for each series reference of the charts and writes
+// a result that is different into the chart part.
+func eachChartRef(charts []*sheetChart, fn func(ref string) string) {
+	for _, c := range charts {
+		// Def gives the references before the changes of this loop.
+		for i, sd := range c.part.Def().Series {
+			if sd.NameRef != "" {
+				if out := fn(sd.NameRef); out != sd.NameRef {
+					_ = c.part.SetSeriesName(i, "", out)
+				}
+			}
+			if ref := sd.Categories.Formula; ref != "" {
+				if out := fn(ref); out != ref {
+					_ = c.part.SetSeriesCategories(i, out)
+				}
+			}
+			if ref := sd.Values.Formula; ref != "" {
+				if out := fn(ref); out != ref && out != "" {
+					_ = c.part.SetSeriesValues(i, out)
 				}
 			}
 		}
@@ -520,16 +609,16 @@ func (f *File) renameSheetInCharts(oldName, newName string) {
 }
 
 // snapshotCharts returns a copy of the charts of each sheet that has charts.
-func (f *File) snapshotCharts() map[*Sheet][]Chart {
-	var out map[*Sheet][]Chart
+func (f *File) snapshotCharts() map[*Sheet][]*sheetChart {
+	var out map[*Sheet][]*sheetChart
 	for _, s := range f.sheets {
 		if len(s.charts) == 0 {
 			continue
 		}
 		if out == nil {
-			out = make(map[*Sheet][]Chart)
+			out = make(map[*Sheet][]*sheetChart)
 		}
-		out[s] = cloneCharts(s.charts)
+		out[s] = cloneSheetCharts(s.charts)
 	}
 	return out
 }
@@ -546,7 +635,7 @@ func (f *File) shiftCharts(s *Sheet, e formula.StructuralEdit) {
 		})
 	}
 	for i := range s.charts {
-		col, row, err := CellNameToCoordinates(s.charts[i].Anchor)
+		col, row, err := CellNameToCoordinates(s.charts[i].anchor)
 		if err != nil {
 			continue
 		}
@@ -556,7 +645,7 @@ func (f *File) shiftCharts(s *Sheet, e formula.StructuralEdit) {
 			row = shiftedChartAnchor(e, row)
 		}
 		if anchor, err := CoordinatesToCellName(col, row); err == nil {
-			s.charts[i].Anchor = anchor
+			s.charts[i].anchor = anchor
 		}
 	}
 }
@@ -577,47 +666,61 @@ func shiftedChartAnchor(e formula.StructuralEdit, at int) int {
 // chartsFromSheet returns the charts of src for a copy of the sheet with the
 // name dstName. References to the source sheet refer to the copy, as in
 // Excel.
-func chartsFromSheet(src *Sheet, dstName string) []Chart {
-	out := cloneCharts(src.charts)
+func chartsFromSheet(src *Sheet, dstName string) []*sheetChart {
+	out := cloneSheetCharts(src.charts)
 	eachChartRef(out, func(ref string) string {
 		return rewriteSheetRefsInFormula(ref, src.name, dstName)
 	})
 	return out
 }
 
-func (c Chart) toData(f *File, sheetIndex int) ooxml.ChartDef {
-	col, row, _ := CellNameToCoordinates(c.Anchor)
-	cd := ooxml.ChartDef{
-		SheetIndex: sheetIndex,
-		Type:       string(c.Type),
-		Title:      c.Title,
-		XAxisTitle: c.XAxisTitle,
-		YAxisTitle: c.YAxisTitle,
-		LegendPos:  chartLegendPos(c.Legend),
-		Col:        max(col-1, 0),
-		Row:        max(row-1, 0),
-		Width:      int64(c.Width) * emuPerPixel,
-		Height:     int64(c.Height) * emuPerPixel,
-	}
-	for _, ser := range c.Series {
-		sd := ooxml.ChartSeriesDef{Name: ser.Name}
-		if ser.NameRef != "" {
-			ref, values := f.chartRefValues(ser.NameRef)
-			sd.NameRef = ref
+// toData returns the chart for the writer: its anchor and its chart part.
+// The part that is written is a copy with the date system of the workbook
+// and with the values of the cells of the series as cached values. A
+// reference to a sheet that is not in the workbook is written as #REF!; the
+// chart keeps the reference.
+func (c *sheetChart) toData(f *File, sheetIndex int) ooxml.ChartDef {
+	part := c.part.Clone()
+	part.SetDate1904(f.date1904)
+	for i, sd := range c.part.Def().Series {
+		var cache ooxml.ChartSeriesCache
+		if sd.NameRef != "" {
+			ref, values := f.chartRefValues(sd.NameRef)
+			if ref != sd.NameRef {
+				_ = part.SetSeriesName(i, "", ref)
+			}
 			if len(values) == 1 {
 				text := chartCacheText(values[0])
-				sd.NameCache = &text
+				cache.Name = &text
 			}
 		}
-		if ser.Categories != "" {
-			ref, values := f.chartRefValues(ser.Categories)
-			sd.Categories = ooxml.ChartDataRef{Formula: ref, Cache: chartCache(values, false)}
+		if formula := sd.Categories.Formula; formula != "" {
+			ref, values := f.chartRefValues(formula)
+			if ref != formula {
+				_ = part.SetSeriesCategories(i, ref)
+			}
+			cache.Categories = chartCache(values, false)
 		}
-		ref, values := f.chartRefValues(ser.Values)
-		sd.Values = ooxml.ChartDataRef{Formula: ref, Cache: chartCache(values, true)}
-		cd.Series = append(cd.Series, sd)
+		if formula := sd.Values.Formula; formula != "" {
+			ref, values := f.chartRefValues(formula)
+			if ref != formula {
+				_ = part.SetSeriesValues(i, ref)
+			}
+			cache.Values = chartCache(values, true)
+		}
+		_ = part.SetSeriesCache(i, cache)
 	}
-	return cd
+	part.FillPieSliceColors()
+
+	col, row, _ := CellNameToCoordinates(c.anchor)
+	return ooxml.ChartDef{
+		SheetIndex: sheetIndex,
+		XML:        part.Bytes(),
+		Col:        max(col-1, 0),
+		Row:        max(row-1, 0),
+		Width:      int64(c.width) * emuPerPixel,
+		Height:     int64(c.height) * emuPerPixel,
+	}
 }
 
 func chartLegendPos(l ChartLegend) string {
