@@ -553,8 +553,10 @@ type StylePatch = {            // only the fields that are present change
 - A structured reference to a table column that a column delete removed
   (`Tbl[Qty]`, `Tbl[[#This Row],[Qty]]`) becomes `#REF!`.
 - Limits of this stage, reported in `sheetMeta.warnings`: conditional formats,
-  data validation, hyperlinks, filters, drawings and charts are kept in the
-  file as they are and do **not** move with rows and columns. `warnings` has
+  data validation, hyperlinks, filters, comments and form controls are kept
+  in the file as they are and do **not** move with rows and columns. The
+  charts, images and shapes of the drawing part of a sheet do move, so they
+  are not in `warnings`. `warnings` has
   one short text for each such kind that the sheet has, for example
   `"conditional formats"`. The UI shows one information message at the first
   structural edit of a sheet that has warnings.
@@ -808,9 +810,10 @@ type ChartSeriesSpec = {
     file is written to the anchor of the chart in the drawing part of the
     file; the other drawings of the sheet stay. A new cell puts the top left
     corner of the chart at the corner of the cell. `width` and `height` are
-    above 0. The change fails when another sheet shows the same drawing part
-    (a copy of the sheet in the same workbook), and for an anchor of the
-    file that has no cell (an absolute anchor).
+    above 0. When another sheet shows the same drawing part (a copy of the
+    sheet in the same workbook), the sheet gets a drawing part of its own
+    first, so the chart of the other sheet stays. The change fails for an
+    anchor of the file that has no cell (an absolute anchor).
   - The UI makes the same call for a drag of a chart and for a drag of one
     of the handles of the selected chart. The top left corner of a chart is
     the corner of a cell, so a move and a drag of the top or the left edge
@@ -820,9 +823,10 @@ type ChartSeriesSpec = {
   - A call that fails changes no chart and makes no undo step.
 - `removeChart` removes a chart as one undo step with the label
   `Remove chart`. The charts after it get a lower `index`. For a chart of an
-  opened file, the other drawings of the sheet stay; the call fails when
-  another sheet shows the same drawing part (a copy of the sheet in the same
-  workbook).
+  opened file, the other drawings of the sheet stay. When another sheet
+  shows the same drawing part (a copy of the sheet in the same workbook),
+  the sheet gets a drawing part of its own first, so the other sheet keeps
+  the chart.
 - An undo of a chart step gives the file the chart part that it had: a file
   that is saved after an edit and its undo has the bytes of the chart parts
   from before the edit. `undo()` and `redo()` of a chart step return
@@ -830,8 +834,11 @@ type ChartSeriesSpec = {
 - A chart edit does not start a recalculation.
 - The size of a chart with a two-cell anchor is the size of its cells with
   the default font of Excel (64 x 20 pixels for a cell with no custom size).
-- Charts of an opened file do not move with rows and columns, as the other
-  drawings (see `sheetMeta.warnings`).
+- Charts of an opened file move with rows and columns, as the other objects
+  of the drawing part of the sheet do, and their series references follow
+  their cells and a new name of a sheet. `insertRows`, `deleteRows`,
+  `insertCols`, `deleteCols` and `renameSheet` are the undo steps; their undo
+  gives the chart and drawing parts that the file had.
 
 ## Contract additions: examples
 

@@ -54,6 +54,7 @@ type StructuralUndo struct {
 	tables       []formula.TableInfo
 	tableDefs    []Table
 	charts       map[*Sheet][]*sheetChart
+	drawings     *drawingSnapshot
 	spillAnchors map[cellKey]spillAnchorState
 
 	frozenRows, frozenCols int
@@ -176,6 +177,7 @@ func (s *Sheet) applyAxisEdit(cols bool, at, count int, del bool) (*StructuralUn
 		tables:       f.tables,
 		tableDefs:    f.tableDefs,
 		charts:       f.snapshotCharts(),
+		drawings:     f.snapshotDrawings(),
 		spillAnchors: s.copySpillAnchors(),
 		frozenRows:   s.frozenRows,
 		frozenCols:   s.frozenCols,
@@ -329,6 +331,7 @@ func (u *StructuralUndo) Undo() error {
 	for sh, charts := range u.charts {
 		sh.charts = charts
 	}
+	f.restoreDrawings(u.drawings)
 	s.spill.anchors = make(map[cellKey]*spillAnchorState, len(u.spillAnchors))
 	for key, state := range u.spillAnchors {
 		st := state

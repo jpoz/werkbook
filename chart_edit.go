@@ -15,12 +15,6 @@ import (
 // chart whose anchor in the file has no cell (an absolute anchor).
 var ErrChartSettingFixed = errors.New("setting cannot change for a chart of an opened file")
 
-// ErrChartDrawingShared is returned for a chart of an opened file whose
-// drawing part another sheet also has (a copy of the sheet in the same
-// workbook, for example): by RemoveChart, and by SetChart for a change of
-// the anchor or the size. The change would change both sheets.
-var ErrChartDrawingShared = errors.New("chart drawing part is shared with another sheet")
-
 // ChartUndo reverses one SetChart or RemoveChart. A caller that keeps an
 // undo history holds it; other callers can ignore it.
 //
@@ -53,20 +47,29 @@ type ChartUndo struct {
 	// be other values at the time of the undo.
 	chart *sheetChart
 	// fromFile is true for an edit of a chart of an opened file. path is the
-	// path of its chart part and part the tree of that part.
+	// path of its chart part. part is the tree of that part when the edit
+	// took the tree out of the file (a change of a setting of the part, or
+	// a removal of the part). It is nil when the tree stayed in the file (a
+	// change of the anchor only, for example): a later structural edit
+	// changes that tree in place, so it is not undo data, and the undo of
+	// the structural edit gives the file the tree that the chart edit left.
 	fromFile bool
 	path     string
 	part     *ooxml.ChartPart
 	// entries are the opaque entries of the file; nil when the edit did not
 	// change them.
 	entries []ooxml.OpaqueEntry
+	// rels are the relationships of the sheet; nil when the edit did not
+	// change them. An edit of the drawing part changes them when another
+	// sheet also has the part (sheetDrawingsOwned).
+	rels []ooxml.OpaqueRel
 }
 
 // newChartUndo takes the state that an edit of chart index, sc, can change.
 func (s *Sheet) newChartUndo(index int, sc *sheetChart, removed bool) *ChartUndo {
 	u := &ChartUndo{sheet: s, markBefore: s.file.changes, index: index, removed: removed}
 	if sc.fromFile {
-		u.fromFile, u.path, u.part = true, sc.path, sc.part
+		u.fromFile, u.path = true, sc.path
 	} else {
 		u.chart = sc
 	}
@@ -109,10 +112,15 @@ func (u *ChartUndo) Undo() error {
 		if u.entries != nil {
 			f.opaqueEntries = u.entries
 		}
-		if f.chartParts == nil {
-			f.chartParts = make(map[string]*ooxml.ChartPart)
+		if u.rels != nil {
+			s.extraRels = u.rels
 		}
-		f.chartParts[u.path] = u.part
+		if u.part != nil {
+			if f.chartParts == nil {
+				f.chartParts = make(map[string]*ooxml.ChartPart)
+			}
+			f.chartParts[u.path] = u.part
+		}
 		f.resetFileCharts()
 	}
 	// The workbook is in the state from before the edit again.
@@ -151,9 +159,10 @@ func (f *File) resetFileCharts() {
 // other bytes of the drawing stay. The anchor keeps its kind (one cell with
 // a size, or two cells). A new Anchor puts the top left corner of the chart
 // at the corner of the cell; a change of the size only keeps the corner
-// where the file has it. The change returns ErrChartDrawingShared when
-// another sheet has the same drawing part, and ErrChartSettingFixed for an
-// anchor of the file that has no cell.
+// where the file has it. A drawing part that another sheet also has (a copy
+// of the sheet in the same workbook) gets a copy for this sheet first, so
+// the chart of the other sheet stays. The change returns
+// ErrChartSettingFixed for an anchor of the file that has no cell.
 //
 // An error leaves the chart as it was. The ChartUndo of a successful call
 // restores the chart from before the call.
@@ -165,11 +174,9 @@ func (s *Sheet) SetChart(index int, c Chart) (*ChartUndo, error) {
 	sc := charts[index]
 	u := s.newChartUndo(index, sc, false)
 	if sc.fromFile {
-		entries, err := s.setFileChart(sc, c)
-		if err != nil {
+		if err := s.setFileChart(sc, c, u); err != nil {
 			return nil, err
 		}
-		u.entries = entries
 		u.markAfter = s.file.changes
 		return u, nil
 	}
@@ -188,26 +195,31 @@ func (s *Sheet) SetChart(index int, c Chart) (*ChartUndo, error) {
 }
 
 // setFileChart writes the settings of c that differ from the chart of a
-// file. When the anchor of the chart changed, it returns the opaque entries
-// that the file had before the call, for the undo.
-func (s *Sheet) setFileChart(sc *sheetChart, c Chart) ([]ooxml.OpaqueEntry, error) {
+// file. It puts what the call replaced into u, for the undo: the tree of
+// the chart part, when a setting of the part changed; the opaque entries
+// of the file, when the anchor of the chart changed; and the relationships
+// of the sheet, when the sheet got a drawing part of its own for that
+// change.
+func (s *Sheet) setFileChart(sc *sheetChart, c Chart, u *ChartUndo) error {
 	f := s.file
 	cur := sc.view()
 	if c.Type != cur.Type {
-		return nil, fmt.Errorf("chart type %q to %q: %w", cur.Type, c.Type, ErrChartSettingFixed)
+		return fmt.Errorf("chart type %q to %q: %w", cur.Type, c.Type, ErrChartSettingFixed)
 	}
 	anchor, err := normalizeChartAnchor(c.Anchor)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if len(c.Series) != len(cur.Series) {
-		return nil, fmt.Errorf("chart series count %d to %d: %w", len(cur.Series), len(c.Series), ErrChartSettingFixed)
+		return fmt.Errorf("chart series count %d to %d: %w", len(cur.Series), len(c.Series), ErrChartSettingFixed)
 	}
-	// The entries with the new anchor; nil when the anchor stays.
+	// The entries with the new anchor, nil when the anchor stays, and the
+	// relationships of the sheet for them, nil when they stay.
 	var moved []ooxml.OpaqueEntry
+	var movedRels []ooxml.OpaqueRel
 	if anchor != cur.Anchor || c.Width != cur.Width || c.Height != cur.Height {
-		if moved, err = s.moveFileChart(sc, cur, anchor, c.Width, c.Height); err != nil {
-			return nil, err
+		if moved, movedRels, err = s.moveFileChart(sc, cur, anchor, c.Width, c.Height); err != nil {
+			return err
 		}
 	}
 
@@ -229,23 +241,23 @@ func (s *Sheet) setFileChart(sc *sheetChart, c Chart) ([]ooxml.OpaqueEntry, erro
 			continue
 		}
 		if err := part.SetAxisTitle(at.axis, at.want); err != nil {
-			return nil, fmt.Errorf("chart %s axis title: %w", at.name, err)
+			return fmt.Errorf("chart %s axis title: %w", at.name, err)
 		}
 	}
 	if c.Legend != cur.Legend {
 		switch c.Legend {
 		case ChartLegendRight, ChartLegendLeft, ChartLegendTop, ChartLegendBottom, ChartLegendNone:
 		default:
-			return nil, fmt.Errorf("unknown chart legend position %q", c.Legend)
+			return fmt.Errorf("unknown chart legend position %q", c.Legend)
 		}
 		if err := part.SetLegendPos(chartLegendPos(c.Legend)); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	for i, ser := range c.Series {
 		changed, err := s.setFileChartSeries(part, i, cur.Series[i], ser)
 		if err != nil {
-			return nil, fmt.Errorf("chart series %d: %w", i+1, err)
+			return fmt.Errorf("chart series %d: %w", i+1, err)
 		}
 		if changed {
 			s.file.refreshChartSeriesCache(part, i)
@@ -254,34 +266,39 @@ func (s *Sheet) setFileChart(sc *sheetChart, c Chart) ([]ooxml.OpaqueEntry, erro
 
 	partChanged := part.Modified() && string(part.Bytes()) != string(sc.part.Bytes())
 	if !partChanged && moved == nil {
-		return nil, nil
+		return nil
 	}
-	var before []ooxml.OpaqueEntry
 	if partChanged {
+		u.part = sc.part
 		f.chartParts[sc.path] = part
 	}
 	if moved != nil {
-		before, f.opaqueEntries = f.opaqueEntries, moved
+		u.entries, f.opaqueEntries = f.opaqueEntries, moved
+	}
+	if movedRels != nil {
+		u.rels, s.extraRels = s.extraRels, movedRels
 	}
 	// Another sheet can show the same chart part; each sheet reads it again.
 	f.resetFileCharts()
 	f.changes++
-	return before, nil
+	return nil
 }
 
 // moveFileChart returns the opaque entries of the file with a new anchor
 // cell and a new size in pixels for a chart of the file. cur is the view of
 // the chart, and anchor a cell name that normalizeChartAnchor gave.
-func (s *Sheet) moveFileChart(sc *sheetChart, cur Chart, anchor string, width, height int) ([]ooxml.OpaqueEntry, error) {
+//
+// A drawing part that another sheet also has is not changed: the entries
+// have a copy of it for this sheet, and the second result is the
+// relationships of the sheet for the copy. It is nil when the relationships
+// of the sheet stay. The file and the sheet do not change here.
+func (s *Sheet) moveFileChart(sc *sheetChart, cur Chart, anchor string, width, height int) ([]ooxml.OpaqueEntry, []ooxml.OpaqueRel, error) {
 	if width <= 0 || height <= 0 {
-		return nil, fmt.Errorf("chart size %d x %d: the width and the height of a chart of an opened file are above 0", width, height)
+		return nil, nil, fmt.Errorf("chart size %d x %d: the width and the height of a chart of an opened file are above 0", width, height)
 	}
-	ref, shared, ok := s.fileChartRef(sc)
+	ref, ok := s.fileChartRef(sc)
 	if !ok {
-		return nil, fmt.Errorf("chart of sheet %q: %w", s.name, ooxml.ErrNoSheetChart)
-	}
-	if shared != "" {
-		return nil, fmt.Errorf("move chart of sheet %q: %w: %q", s.name, ErrChartDrawingShared, shared)
+		return nil, nil, fmt.Errorf("chart of sheet %q: %w", s.name, ooxml.ErrNoSheetChart)
 	}
 
 	// The values of the file stay for each part of the anchor that the
@@ -300,7 +317,7 @@ func (s *Sheet) moveFileChart(sc *sheetChart, cur Chart, anchor string, width, h
 	if newCell {
 		col, row, err := CellNameToCoordinates(anchor)
 		if err != nil {
-			return nil, fmt.Errorf("%w: chart anchor: %v", ErrInvalidCellRef, err)
+			return nil, nil, fmt.Errorf("%w: chart anchor: %v", ErrInvalidCellRef, err)
 		}
 		a.From = ooxml.ChartAnchorCell{Col: col - 1, Row: row - 1}
 	}
@@ -317,14 +334,20 @@ func (s *Sheet) moveFileChart(sc *sheetChart, cur Chart, anchor string, width, h
 		a.To.Row, a.To.RowOff = chartAnchorEnd(a.From.Row+1, a.From.RowOff+int64(height)*emuPerPixel, MaxRows, s.chartRowPixels)
 	}
 
-	entries, err := ooxml.SetSheetChartAnchor(s.extraRels, s.file.opaqueEntries, sc.refIndex, a)
+	// The copy of a drawing part has the anchors of its source in the same
+	// order, so the index of the chart is the same.
+	entries, rels, owned := s.file.sheetDrawingsOwned(s)
+	entries, err := ooxml.SetSheetChartAnchor(rels, entries, sc.refIndex, a)
 	if errors.Is(err, ooxml.ErrChartAnchorFixed) {
-		return nil, fmt.Errorf("chart anchor %s, size %d x %d to %s, %d x %d: %w: %v", cur.Anchor, cur.Width, cur.Height, anchor, width, height, ErrChartSettingFixed, err)
+		return nil, nil, fmt.Errorf("chart anchor %s, size %d x %d to %s, %d x %d: %w: %v", cur.Anchor, cur.Width, cur.Height, anchor, width, height, ErrChartSettingFixed, err)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("move chart of sheet %q: %w", s.name, err)
+		return nil, nil, fmt.Errorf("move chart of sheet %q: %w", s.name, err)
 	}
-	return entries, nil
+	if !owned {
+		rels = nil
+	}
+	return entries, rels, nil
 }
 
 // chartAnchorEnd returns the second corner of a two-cell anchor on one
@@ -346,26 +369,13 @@ func chartAnchorEnd(first int, off int64, limit int, pixels func(int) int) (cell
 }
 
 // fileChartRef returns the anchor of a chart of a file in the drawing part
-// of the sheet, and the name of another sheet that has the same drawing
-// part ("" when no other sheet has it).
-func (s *Sheet) fileChartRef(sc *sheetChart) (ref ooxml.SheetChartRef, shared string, ok bool) {
-	f := s.file
-	refs := ooxml.SheetChartRefs(s.extraRels, f.opaqueEntries)
+// of the sheet.
+func (s *Sheet) fileChartRef(sc *sheetChart) (ref ooxml.SheetChartRef, ok bool) {
+	refs := ooxml.SheetChartRefs(s.extraRels, s.file.opaqueEntries)
 	if sc.refIndex < 0 || sc.refIndex >= len(refs) {
-		return ref, "", false
+		return ref, false
 	}
-	ref = refs[sc.refIndex]
-	for _, other := range f.sheets {
-		if other == s {
-			continue
-		}
-		for _, r := range ooxml.SheetChartRefs(other.extraRels, f.opaqueEntries) {
-			if strings.EqualFold(r.DrawingPath, ref.DrawingPath) {
-				return ref, other.name, true
-			}
-		}
-	}
-	return ref, "", true
+	return refs[sc.refIndex], true
 }
 
 // setFileChartSeries writes the settings of series i that differ from cur
@@ -480,9 +490,10 @@ func normalizeChartAnchor(a string) (string, error) {
 // For a chart of an opened file, the anchor of the chart is removed from
 // the drawing part of the sheet, and the chart part with its style and
 // colour parts is removed from the file when nothing else refers to it.
-// Other drawings of the sheet (other charts, images, shapes) stay. It
-// returns ErrChartDrawingShared when another sheet has the same drawing
-// part. The ChartUndo of a successful call puts the chart back.
+// Other drawings of the sheet (other charts, images, shapes) stay. A
+// drawing part that another sheet also has (a copy of the sheet in the same
+// workbook) gets a copy for this sheet first, so the other sheet keeps the
+// chart. The ChartUndo of a successful call puts the chart back.
 func (s *Sheet) RemoveChart(index int) (*ChartUndo, error) {
 	charts := s.allCharts()
 	if index < 0 || index >= len(charts) {
@@ -498,23 +509,31 @@ func (s *Sheet) RemoveChart(index int) (*ChartUndo, error) {
 	}
 
 	f := s.file
-	if _, shared, _ := s.fileChartRef(sc); shared != "" {
-		return nil, fmt.Errorf("remove chart from sheet %q: %w: %q", s.name, ErrChartDrawingShared, shared)
-	}
 
+	// The removal works on copies of the lists of the file and of the
+	// sheet: these lists are the undo data, and an error leaves them as
+	// they are. A drawing part that another sheet also has is not changed:
+	// the entries have a copy of it for this sheet.
+	entries, rels, owned := f.sheetDrawingsOwned(s)
+	if !owned {
+		entries = slices.Clone(entries)
+	}
 	// The tree of a chart part that changed is the source of its bytes, so
-	// it goes into the entries before they change. The entries are a copy:
-	// the list of the file is the undo data, and an undo of the edit of a
-	// part needs the bytes that the part had before.
-	entries := slices.Clone(f.opaqueEntries)
+	// it goes into the entries before they change. An undo of the edit of a
+	// part needs the bytes that the part had before, which the list of the
+	// file keeps.
 	f.writeChartParts(entries)
-	entries, err := ooxml.RemoveSheetChart(s.extraRels, entries, sc.refIndex)
+	entries, err := ooxml.RemoveSheetChart(rels, entries, sc.refIndex)
 	if err != nil {
 		return nil, fmt.Errorf("remove chart from sheet %q: %w", s.name, err)
 	}
 	u.entries = f.opaqueEntries
 	f.opaqueEntries = entries
+	if owned {
+		u.rels, s.extraRels = s.extraRels, rels
+	}
 	if !slices.ContainsFunc(entries, func(e ooxml.OpaqueEntry) bool { return e.Path == sc.path }) {
+		u.part = sc.part
 		delete(f.chartParts, sc.path)
 	}
 	s.fileCharts, s.fileChartsLoaded = nil, false

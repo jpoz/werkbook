@@ -497,3 +497,80 @@ func TestSetChartMovesAChartOfAFile(t *testing.T) {
 		t.Errorf("charts after the error:\n got %s\nwant %s", got, moved)
 	}
 }
+
+// TestChartOfAFileFollowsRowsInTheHistory checks a move of a chart of an
+// opened file with an insert of rows after it: the chart follows the rows
+// from its new place, and undo and redo go through both steps.
+func TestChartOfAFileFollowsRowsInTheHistory(t *testing.T) {
+	s := chartSession(t, werkbook.Chart{
+		Type: werkbook.ChartColumn, Title: "Sales", Anchor: "D3", Width: 300, Height: 200,
+		Series: []werkbook.ChartSeries{{NameRef: "B1", Categories: "A2:A4", Values: "B2:B4"}},
+	})
+	before := chartsJSON(t, s, "Sheet1")
+	spec := specOf(chartsOf(t, s, "Sheet1")[0])
+	spec.Row, spec.Col, spec.Width, spec.Height = 12, 2, 420, 260
+	if _, err := s.SetChart("Sheet1", 0, spec); err != nil {
+		t.Fatalf("SetChart: %v", err)
+	}
+	moved := chartsJSON(t, s, "Sheet1")
+	// The rows are above the chart and above the cells of its series.
+	if _, err := s.InsertRows("Sheet1", 1, 3); err != nil {
+		t.Fatalf("InsertRows: %v", err)
+	}
+	c := chartsOf(t, s, "Sheet1")[0]
+	if got, want := [4]int{c.Row, c.Col, c.Width, c.Height}, [4]int{15, 2, 420, 260}; got != want {
+		t.Fatalf("place after the insert = %v, want %v", got, want)
+	}
+	if got, want := c.Series[0].ValuesRef, "Sheet1!$B$5:$B$7"; got != want {
+		t.Errorf("values after the insert = %q, want %q", got, want)
+	}
+	inserted := chartsJSON(t, s, "Sheet1")
+
+	for i, want := range []string{moved, before} {
+		if _, err := s.Undo(); err != nil {
+			t.Fatalf("Undo %d: %v", i+1, err)
+		}
+		if got := chartsJSON(t, s, "Sheet1"); got != want {
+			t.Errorf("charts after undo %d:\n got %s\nwant %s", i+1, got, want)
+		}
+	}
+	for i, want := range []string{moved, inserted} {
+		if _, err := s.Redo(); err != nil {
+			t.Fatalf("Redo %d: %v", i+1, err)
+		}
+		if got := chartsJSON(t, s, "Sheet1"); got != want {
+			t.Errorf("charts after redo %d:\n got %s\nwant %s", i+1, got, want)
+		}
+	}
+	data, err := s.Save()
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reopened := NewSession()
+	if _, err := reopened.Open(data); err != nil {
+		t.Fatalf("Open of the saved file: %v", err)
+	}
+	if got := chartsJSON(t, reopened, "Sheet1"); got != inserted {
+		t.Errorf("charts of the saved file:\n got %s\nwant %s", got, inserted)
+	}
+}
+
+// TestChartsOfAFileGiveNoStructureWarning checks that a sheet with a
+// drawing part has no warning for it: its charts move with rows and
+// columns.
+func TestChartsOfAFileGiveNoStructureWarning(t *testing.T) {
+	s := chartSession(t, werkbook.Chart{
+		Type: werkbook.ChartColumn, Title: "Sales", Anchor: "D3", Width: 300, Height: 200,
+		Series: []werkbook.ChartSeries{{NameRef: "B1", Categories: "A2:A4", Values: "B2:B4"}},
+	})
+	if got := chartsOf(t, s, "Sheet1"); len(got) != 1 || !got[0].Fixed {
+		t.Fatalf("charts of the file = %+v, want one chart of the file", got)
+	}
+	meta, err := s.SheetMeta("Sheet1")
+	if err != nil {
+		t.Fatalf("SheetMeta: %v", err)
+	}
+	if len(meta.Warnings) != 0 {
+		t.Errorf("warnings of a sheet with a chart = %v, want none", meta.Warnings)
+	}
+}

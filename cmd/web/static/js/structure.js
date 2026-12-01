@@ -25,8 +25,8 @@ function run(name, at, count) {
   if (!res.ok) return;
   if (Array.isArray(res.sheets) && res.sheets.length) S.sheets = res.sheets;
   reloadMeta();
-  // Passthrough items (conditional formats, data validation, hyperlinks,
-  // drawings) stay at their old cell addresses in this version. Tell the
+  // Passthrough items (conditional formats, data validation, hyperlinks)
+  // stay at their old cell addresses in this version. Tell the
   // user one time for each sheet. A message about the undo history, from the
   // same call, has priority.
   const cleared = Boolean(res.history && res.history.cleared);
