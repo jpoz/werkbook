@@ -76,6 +76,8 @@ export function renderTabs() {
     tab.dataset.sheetTab = s.name;
     tab.setAttribute('role', 'tab');
     tab.setAttribute('aria-selected', activeTab ? 'true' : 'false');
+    // The name of the tab is the sheet name, not the hint of the title.
+    tab.setAttribute('aria-label', s.name);
     tab.tabIndex = 0;
     tab.title = s.visible === false ? `${s.name} (hidden sheet). Double-click to rename.` : 'Double-click to rename.';
     const label = document.createElement('span');

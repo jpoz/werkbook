@@ -89,6 +89,8 @@ export function layout() {
   // use only when its axis has frozen rows or columns.
   const fr = frozenRows();
   const fc = frozenCols();
+  el.grid.setAttribute('aria-rowcount', String(S.rowLimit));
+  el.grid.setAttribute('aria-colcount', String(S.colLimit));
   el.grid.dataset.frozenRows = String(S.freeze.rows);
   el.grid.dataset.frozenCols = String(S.freeze.cols);
   el.paneTop.hidden = !fr;
@@ -148,12 +150,79 @@ export function visibleRange() {
 
 // ---------------------------------------------------------------- rendering
 
+// ------------------------------------------------- the grid as text
+//
+// A screen reader, and a program that reads the page for a user (an agent),
+// get the sheet from the accessibility tree: #grid has the role grid, each
+// built row is a node with the role row, and each cell that has content is
+// a gridcell with the name "B5: 12.50" (address and shown text). The name
+// has the address because the headers are not in the rows. Empty cells have
+// no role, so the tree has only the content. The active cell is always a
+// gridcell (an empty one has the name "B5: empty"), and aria-activedescendant
+// of #grid refers to it, so a move of the selection is announced.
+
+const cellId = (row, col) => `cell-${addrOf(row, col)}`;
+
+function cellLabel(row, col, cell) {
+  const text = cell && cell.display != null ? String(cell.display) : '';
+  return `${addrOf(row, col)}: ${text === '' ? 'empty' : text}`;
+}
+
+function makeRowNode(row) {
+  const node = document.createElement('div');
+  node.className = 'grid-row'; // display: contents, so the row has no box
+  node.setAttribute('role', 'row');
+  node.setAttribute('aria-rowindex', String(row));
+  return node;
+}
+
+let activeNode = null; // the cell node that aria-activedescendant refers to
+
+// markActive makes the node of the active cell the active descendant of the
+// grid. It runs after each selection change and after each render (a render
+// builds new nodes). A cell that is not built (scrolled out of view) gives
+// no active descendant.
+function markActive() {
+  const { row, col } = S.anchor;
+  const node = document.getElementById(cellId(row, col));
+  if (activeNode && activeNode !== node) {
+    activeNode.removeAttribute('aria-selected');
+    if (activeNode.dataset.blank) {
+      // An empty cell is a gridcell only while it is the active cell.
+      activeNode.removeAttribute('role');
+      activeNode.removeAttribute('aria-label');
+      activeNode.removeAttribute('aria-colindex');
+      delete activeNode.dataset.blank;
+    }
+  }
+  activeNode = node;
+  if (!node) {
+    el.grid.removeAttribute('aria-activedescendant');
+    return;
+  }
+  if (!node.hasAttribute('role')) {
+    node.dataset.blank = 'true';
+    node.setAttribute('role', 'gridcell');
+    node.setAttribute('aria-colindex', String(col));
+    node.setAttribute('aria-label', cellLabel(row, col, null));
+  }
+  node.setAttribute('aria-selected', 'true');
+  el.grid.setAttribute('aria-activedescendant', node.id);
+}
+
 function makeCellNode(row, col, left, top, width, height, cell) {
   const node = document.createElement('div');
   node.className = 'cell';
+  node.id = cellId(row, col);
   node.dataset.row = row;
   node.dataset.col = col;
   node.dataset.cell = addrOf(row, col);
+  if (cell && (cell.formula || (cell.display != null && String(cell.display) !== ''))) {
+    node.setAttribute('role', 'gridcell');
+    node.setAttribute('aria-colindex', String(col));
+    node.setAttribute('aria-label', cellLabel(row, col, cell));
+    if (cell.spill && !cell.formula) node.setAttribute('aria-readonly', 'true');
+  }
   let css = `left:${left}px;top:${top}px;width:${width}px;height:${height}px;line-height:${Math.max(1, height - 1)}px;`;
   if (cell) {
     node.textContent = cell.display == null ? '' : String(cell.display);
@@ -272,7 +341,8 @@ export function render(force) {
       const h = S.rows.size(r);
       if (h > 0) {
         for (const cs of colSegs) {
-          const frag = frags[region(rs[2], cs[2])];
+          // The part of the row that is in one region is one row node.
+          const rowNode = makeRowNode(r);
           let x = S.cols.offset(cs[0]);
           for (let c = cs[0]; c <= cs[1]; c++) {
             const w = S.cols.size(c);
@@ -280,10 +350,11 @@ export function render(force) {
             if (w > 0 && !covered.has(key)) {
               const node = makeCellNode(r, c, x, y, w, h, cells.get(key));
               markEdges(node, r, c);
-              frag.append(node);
+              rowNode.append(node);
             }
             x += w;
           }
+          if (rowNode.firstChild) frags[region(rs[2], cs[2])].append(rowNode);
         }
       }
       y += h;
@@ -302,13 +373,17 @@ export function render(force) {
     const node = makeCellNode(m.row1, m.col1, rect.left, rect.top, rect.width, rect.height, cell);
     node.dataset.merge = `${addrOf(m.row1, m.col1)}:${addrOf(m.row2, m.col2)}`;
     markEdges(node, rowFrozen ? Math.min(m.row2, fr) : m.row2, colFrozen ? Math.min(m.col2, fc) : m.col2);
-    frags[region(rowFrozen, colFrozen)].append(node);
+    const rowNode = makeRowNode(m.row1);
+    rowNode.append(node);
+    frags[region(rowFrozen, colFrozen)].append(rowNode);
   }
   el.cells.replaceChildren(frags.body);
   el.paneTop.replaceChildren(frags.top);
   el.paneLeft.replaceChildren(frags.left);
   el.paneCorner.replaceChildren(frags.corner);
   renderHeaders();
+  activeNode = null; // the nodes are new
+  markActive();
   // The overlays depend on the scroll position when a freeze is on.
   if (fr || fc) placeSelection();
   // edit.js draws the point-mode outline on this event.
@@ -576,6 +651,7 @@ function placeSelection() {
 export function updateSelectionUI() {
   placeSelection();
   renderHeaders();
+  markActive();
   emit('selection');
 }
 
@@ -856,9 +932,13 @@ function selectUsed() {
   );
 }
 
+// jumpTo selects the reference of the name box. "Q11#" selects the full
+// range that the formula in Q11 spills into, so the end of a spilled list
+// is one step away.
 function jumpTo(text) {
-  const ref = parseRef(text);
-  if (!ref) {
+  const spillOp = /#\s*$/.test(text);
+  const ref = parseRef(spillOp ? text.replace(/#\s*$/, '') : text);
+  if (!ref || (spillOp && (ref.row1 !== ref.row2 || ref.col1 !== ref.col2))) {
     showStatus(`"${text}" is not a cell address.`, 'error');
     return false;
   }
@@ -875,7 +955,16 @@ function jumpTo(text) {
     return false;
   }
   const anchor = { row: ref.row1, col: ref.col1 };
-  const focus = { row: ref.row2, col: ref.col2 };
+  let focus = { row: ref.row2, col: ref.col2 };
+  if (spillOp) {
+    const res = rawCall('spillRange', [S.sheet, anchor.row, anchor.col]);
+    const rg = res.ok ? res.range : null;
+    if (!rg || rg.row1 !== anchor.row || rg.col1 !== anchor.col) {
+      showStatus(`${addrOf(anchor.row, anchor.col)} has no formula that spills into more cells.`, 'error');
+      return false;
+    }
+    focus = { row: Math.min(rg.row2, S.rowLimit), col: Math.min(rg.col2, S.colLimit) };
+  }
   // Show the active cell; a large range does not move the view to its far corner.
   setSelection(anchor, anchor);
   if (focus.row !== anchor.row || focus.col !== anchor.col) setSelection(anchor, focus, { scroll: false });
@@ -894,7 +983,7 @@ export function init() {
       group: 'Go to',
       keywords: 'jump address reference name box',
       enabled: editorIdle,
-      // The name box takes a cell address ("B5", "Sheet2!A1") and Enter.
+      // The name box takes a cell address ("B5", "Sheet2!A1", "Q11#") and Enter.
       run: () => el.nameBox.focus(),
     },
   ]);
@@ -917,6 +1006,12 @@ export function init() {
     startEdit('edit');
   });
   el.grid.addEventListener('keydown', onGridKey);
+  // A cell whose text does not fit shows the full text as a tooltip. The
+  // check runs when the pointer comes to the cell, not for each built cell.
+  el.grid.addEventListener('mouseover', (e) => {
+    const node = e.target.closest ? e.target.closest('.cell') : null;
+    if (node && !node.title && node.scrollWidth > node.clientWidth) node.title = node.textContent;
+  });
   el.grid.addEventListener('scroll', () => {
     if (S.scrollRaf) return;
     S.scrollRaf = requestAnimationFrame(() => {

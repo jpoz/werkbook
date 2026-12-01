@@ -53,6 +53,7 @@ export const el = {
   cells: $('cells'),
   overlay: $('overlay'),
   selRange: $('selection-range'),
+  spillRange: $('spill-range'),
   active: $('active-cell'),
   pointRange: $('point-range'),
   editor: $('cell-editor'),

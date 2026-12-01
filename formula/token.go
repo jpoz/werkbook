@@ -25,6 +25,7 @@ const (
 	TokBang                 // ! (sheet separator, when not part of a cell ref)
 	TokIntersect            // whitespace intersection operator between references (Excel)
 	TokAt                   // @ implicit intersection prefix
+	TokSpill                // # spill operator, directly after a reference (A1#)
 )
 
 // Token is a single token produced by the lexer.
@@ -59,6 +60,7 @@ var tokenTypeNames = [...]string{
 	TokBang:       "Bang",
 	TokIntersect:  "Intersect",
 	TokAt:         "At",
+	TokSpill:      "Spill",
 }
 
 func (t TokenType) String() string {

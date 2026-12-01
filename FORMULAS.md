@@ -15,7 +15,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | AGGREGATE | Applies an aggregate calculation with options to ignore selected values. | Statistical | 98 |
 | AMORDEGRC | Returns depreciation for each accounting period using a French declining balance method. | Financial | 12 |
 | AMORLINC | Returns depreciation for each accounting period using a linear method. | Financial | 14 |
-| ANCHORARRAY | Returns the full spilled array produced by a dynamic array formula. | Lookup & Reference | 9 |
+| ANCHORARRAY | Returns the full spilled array produced by a dynamic array formula. | Lookup & Reference | 23 |
 | AND | Returns TRUE when every supplied condition is TRUE. | Logical | 31 |
 | ARABIC | Converts Roman numeral text to an Arabic number. | Math & Trig | 38 |
 | AREAS | Counts the number of areas in a reference. | Information | 23 |
@@ -69,7 +69,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | COMBIN | Returns the number of combinations for a given number of items. | Math & Trig | 40 |
 | COMBINA | Returns the number of combinations with repetitions. | Math & Trig | 31 |
 | COMPLEX | Builds a complex number from real and imaginary parts. | Engineering | 51 |
-| CONCAT | Joins text from multiple values or ranges. | Text | 35 |
+| CONCAT | Joins text from multiple values or ranges. | Text | 36 |
 | CONCATENATE | Joins multiple text values into one string. | Text | 45 |
 | CONFIDENCE.NORM | Returns a normal-distribution confidence interval half-width. | Statistical | 47 |
 | CONFIDENCE.T | Returns a Student's t-distribution confidence interval half-width. | Statistical | 50 |
@@ -80,7 +80,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | COT | Returns the cotangent of an angle. | Math & Trig | 26 |
 | COTH | Returns the hyperbolic cotangent of a number. | Math & Trig | 26 |
 | COUNT | Counts numeric values. | Statistical | 53 |
-| COUNTA | Counts non-empty values. | Statistical | 26 |
+| COUNTA | Counts non-empty values. | Statistical | 30 |
 | COUNTBLANK | Counts blank cells in a range. | Statistical | 42 |
 | COUNTIF | Counts values that match one condition. | Statistical | 80 |
 | COUNTIFS | Counts values that match all supplied conditions. | Statistical | 51 |
@@ -185,8 +185,8 @@ Werkbook supports **450** spreadsheet formula functions.
 | HSTACK | Stacks arrays horizontally. | Lookup & Reference | 22 |
 | HYPERLINK | Creates a clickable hyperlink. | Lookup & Reference | 46 |
 | HYPGEOM.DIST | Returns the hypergeometric distribution. | Statistical | 64 |
-| IF | Returns one value when a condition is TRUE and another when it is FALSE. | Logical | 64 |
-| IFERROR | Returns a fallback value when a formula returns an error. | Logical | 86 |
+| IF | Returns one value when a condition is TRUE and another when it is FALSE. | Logical | 66 |
+| IFERROR | Returns a fallback value when a formula returns an error. | Logical | 88 |
 | IFNA | Returns a fallback value when a formula returns #N/A. | Information | 45 |
 | IFS | Evaluates conditions in order and returns the value for the first TRUE condition. | Logical | 32 |
 | IMABS | Returns the absolute value of a complex number. | Engineering | 38 |
@@ -214,7 +214,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | IMSUB | Subtracts one complex number from another. | Engineering | 34 |
 | IMSUM | Returns the sum of complex numbers. | Engineering | 37 |
 | IMTAN | Returns the tangent of a complex number. | Engineering | 28 |
-| INDEX | Returns a value or subrange at a row and column position. | Lookup & Reference | 147 |
+| INDEX | Returns a value or subrange at a row and column position. | Lookup & Reference | 149 |
 | INDIRECT | Turns text into a reference and returns its value. | Lookup & Reference | 63 |
 | INT | Rounds a number down to the nearest integer. | Math & Trig | 27 |
 | INTERCEPT | Returns the y-intercept of a linear regression line. | Statistical | 39 |
@@ -346,7 +346,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | ROUNDDOWN | Rounds a number toward zero. | Math & Trig | 36 |
 | ROUNDUP | Rounds a number away from zero. | Math & Trig | 36 |
 | ROW | Returns the row number of a reference. | Information | 43 |
-| ROWS | Returns the number of rows in a reference or array. | Information | 50 |
+| ROWS | Returns the number of rows in a reference or array. | Information | 52 |
 | RRI | Returns an equivalent interest rate for investment growth. | Financial | 21 |
 | RSQ | Returns the square of the Pearson correlation coefficient. | Statistical | 42 |
 | SCAN | Returns the running accumulation produced by a lambda over an array. | Logical | 26 |
@@ -367,7 +367,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | SLN | Returns straight-line depreciation for one period. | Financial | 53 |
 | SLOPE | Returns the slope of a linear regression line. | Statistical | 39 |
 | SMALL | Returns the k-th smallest value in a data set. | Statistical | 29 |
-| SORT | Sorts an array by row or column order. | Logical | 52 |
+| SORT | Sorts an array by row or column order. | Logical | 53 |
 | SORTBY | Sorts an array by one or more companion arrays. | Logical | 8 |
 | SQRT | Returns the square root of a number. | Math & Trig | 29 |
 | SQRTPI | Returns the square root of a number multiplied by pi. | Math & Trig | 25 |
@@ -381,8 +381,8 @@ Werkbook supports **450** spreadsheet formula functions.
 | STEYX | Returns the standard error of predicted y values in regression. | Statistical | 41 |
 | SUBSTITUTE | Replaces matching text within a string. | Text | 69 |
 | SUBTOTAL | Returns a subtotal using a selected aggregate function. | Math & Trig | 76 |
-| SUM | Returns the sum of supplied numbers. | Statistical | 337 |
-| SUMIF | Returns the sum of values that match one condition. | Statistical | 78 |
+| SUM | Returns the sum of supplied numbers. | Statistical | 345 |
+| SUMIF | Returns the sum of values that match one condition. | Statistical | 83 |
 | SUMIFS | Returns the sum of values that match all supplied conditions. | Statistical | 65 |
 | SUMPRODUCT | Returns the sum of pairwise products across arrays. | Statistical | 89 |
 | SUMSQ | Returns the sum of squares of the supplied values. | Statistical | 30 |
