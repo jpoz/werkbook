@@ -362,11 +362,37 @@ func TestRemoveChartOfSharedDrawing(t *testing.T) {
 	if len(f.Sheet("Copy").Charts()) == 0 {
 		t.Skip("CopySheet does not share the drawing part")
 	}
+	// The sheet gets a drawing part of its own: the copy keeps its charts.
 	n := len(s.Charts())
-	if _, err := s.RemoveChart(0); !errors.Is(err, werkbook.ErrChartDrawingShared) {
-		t.Fatalf("RemoveChart error = %v, want ErrChartDrawingShared", err)
+	orig := zipEntries(t, saveChartFile(t, f))
+	u, err := s.RemoveChart(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Charts()) != n-1 || len(f.Sheet("Copy").Charts()) != n {
+		t.Fatalf("charts after the removal = %d and %d, want %d and %d", len(s.Charts()), len(f.Sheet("Copy").Charts()), n-1, n)
+	}
+	path := saveChartFile(t, f)
+	requirePackageReferences(t, path, zipEntries(t, path))
+	reopened, err := werkbook.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(reopened.Sheet(s.Name()).Charts()); got != n-1 {
+		t.Errorf("reopened charts of the sheet = %d, want %d", got, n-1)
+	}
+	if got := len(reopened.Sheet("Copy").Charts()); got != n {
+		t.Errorf("reopened charts of the copy = %d, want %d", got, n)
+	}
+
+	// The undo takes the drawing part of the sheet away again.
+	if err := u.Undo(); err != nil {
+		t.Fatal(err)
 	}
 	if len(s.Charts()) != n || len(f.Sheet("Copy").Charts()) != n {
-		t.Error("RemoveChart with an error changed the charts")
+		t.Errorf("charts after the undo = %d and %d, want %d and %d", len(s.Charts()), len(f.Sheet("Copy").Charts()), n, n)
+	}
+	if got := zipEntries(t, saveChartFile(t, f)); !reflect.DeepEqual(got, orig) {
+		t.Error("the file after the undo is not the file from before the removal")
 	}
 }

@@ -160,8 +160,10 @@ func (s *Sheet) allCharts() []*sheetChart {
 // The result has the settings that Chart models. For a chart of an opened
 // file, the references are the text of the file, Type can be a kind that
 // AddChart does not make (for example "area"), and Width and Height are
-// the size in pixels with the default font of Excel. These charts do not
-// follow SetSheetName and the insert and delete of rows and columns.
+// the size in pixels with the default font of Excel. Like the charts that
+// AddChart made, they follow SetSheetName and the insert and delete of rows
+// and columns: the references change, and the charts of the edited sheet
+// move with their cells.
 func (s *Sheet) Charts() []Chart {
 	charts := s.allCharts()
 	if len(charts) == 0 {
@@ -617,9 +619,18 @@ func cloneSheetCharts(in []*sheetChart) []*sheetChart {
 }
 
 // eachChartRef calls fn for each series reference of the charts and writes
-// a result that is different into the chart part.
-func eachChartRef(charts []*sheetChart, fn func(ref string) string) {
+// a result that is different into the chart part. A part in seen is skipped,
+// and each part is added to it: the charts of two sheets can share a part
+// (a copy of a sheet of an opened file), and an edit goes to it one time.
+// seen can be nil.
+func eachChartRef(charts []*sheetChart, seen map[*ooxml.ChartPart]bool, fn func(ref string) string) {
 	for _, c := range charts {
+		if seen != nil {
+			if seen[c.part] {
+				continue
+			}
+			seen[c.part] = true
+		}
 		// Def gives the references before the changes of this loop.
 		for i, sd := range c.part.Def().Series {
 			if sd.NameRef != "" {
@@ -644,8 +655,9 @@ func eachChartRef(charts []*sheetChart, fn func(ref string) string) {
 // renameSheetInCharts updates the series references of all charts after a
 // sheet got a new name.
 func (f *File) renameSheetInCharts(oldName, newName string) {
+	seen := make(map[*ooxml.ChartPart]bool)
 	for _, s := range f.sheets {
-		eachChartRef(s.charts, func(ref string) string {
+		eachChartRef(s.sheetCharts(), seen, func(ref string) string {
 			return rewriteSheetRefsInFormula(ref, oldName, newName)
 		})
 	}
@@ -669,10 +681,12 @@ func (f *File) snapshotCharts() map[*Sheet][]*sheetChart {
 // shiftCharts applies an insert or a delete of rows or columns on sheet s to
 // the charts of the workbook: series references in all sheets follow their
 // cells, and the charts of s move with their anchor cell. A chart whose
-// anchor cell is deleted stays at the position of the deleted band.
+// anchor cell is deleted stays at the position of the deleted band. The
+// drawing parts of s move as Excel moves them (shiftSheetDrawings).
 func (f *File) shiftCharts(s *Sheet, e formula.StructuralEdit) {
+	seen := make(map[*ooxml.ChartPart]bool)
 	for _, sh := range f.sheets {
-		eachChartRef(sh.charts, func(ref string) string {
+		eachChartRef(sh.sheetCharts(), seen, func(ref string) string {
 			out, _ := formula.ApplyStructuralEdit(ref, sh.name, e)
 			return out
 		})
@@ -691,6 +705,7 @@ func (f *File) shiftCharts(s *Sheet, e formula.StructuralEdit) {
 			s.charts[i].anchor = anchor
 		}
 	}
+	f.shiftSheetDrawings(s, e)
 }
 
 func shiftedChartAnchor(e formula.StructuralEdit, at int) int {
@@ -711,7 +726,7 @@ func shiftedChartAnchor(e formula.StructuralEdit, at int) int {
 // Excel.
 func chartsFromSheet(src *Sheet, dstName string) []*sheetChart {
 	out := cloneSheetCharts(src.charts)
-	eachChartRef(out, func(ref string) string {
+	eachChartRef(out, nil, func(ref string) string {
 		return rewriteSheetRefsInFormula(ref, src.name, dstName)
 	})
 	return out
