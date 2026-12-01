@@ -1,5 +1,5 @@
 // Workbook: screens, load of the WASM module, open, new, download, the dirty
-// mark and file drop.
+// mark, file drop, and the restore of the workbook that persist.js stored.
 
 import {
   READY_TIMEOUT_MS, XLSX_MIME, el, screens, S, showStatus, clearStatus, rawCall, api, emit, confirmDialog,
@@ -7,6 +7,7 @@ import {
 import { render, updateSelectionUI, updateBars } from './grid.js';
 import { showSheet, saveView } from './sheets.js';
 import { endEdit } from './edit.js';
+import * as persist from './persist.js';
 
 export function setState(state) {
   S.state = state;
@@ -30,6 +31,9 @@ export function boot() {
     failLoad('This browser does not support WebAssembly streaming.');
     return;
   }
+  // The read of the stored workbook does not need the module, so it starts
+  // before the module loads.
+  const stored = persist.read();
   const go = new globalThis.Go();
   const timer = setTimeout(() => failLoad('The module did not become ready in time.'), READY_TIMEOUT_MS);
   globalThis.onWerkbookReady = () => {
@@ -41,7 +45,11 @@ export function boot() {
     const v = rawCall('version', []);
     el.engineVersion.textContent = v.ok && v.version ? `werkbook ${v.version}` : '';
     renderExamples();
-    if (S.state === 'loading') setState('start');
+    stored.then((record) => {
+      if (S.state !== 'loading') return;
+      if (record) restore(record);
+      if (S.state === 'loading') setState('start');
+    });
   };
   // The path is relative to the page, not to this module.
   WebAssembly.instantiateStreaming(fetch('werkbook.wasm'), go.importObject)
@@ -61,6 +69,28 @@ export function boot() {
 }
 
 // ------------------------------------------------------- workbook lifecycle
+
+// restore opens the workbook that persist.js stored, with the view that this
+// tab had. The undo history is empty, as after each open.
+function restore(record) {
+  const res = rawCall('open', [record.data]);
+  if (!res.ok) {
+    // The record stays in the store until a different workbook replaces it:
+    // a different build of the module can be able to read it.
+    showStatus(`The stored workbook "${record.fileName}" did not open: ${res.error}`, 'error');
+    return;
+  }
+  S.history = res.history || null;
+  const view = persist.readView();
+  loadWorkbook(res.sheets, record.fileName, view);
+  if (!S.hasWorkbook) return;
+  setDirty(Boolean(record.dirty));
+  persist.settled();
+  if (view && view.screen === 'start') {
+    saveView();
+    setState('start');
+  }
+}
 
 async function confirmDiscard() {
   if (!S.hasWorkbook || !S.dirty) return true;
@@ -151,7 +181,9 @@ function afterFailedReplace() {
 
 // loadWorkbook shows a workbook that the module opened. The caller stores
 // the history state of the open or new result in S.history before the call.
-export function loadWorkbook(sheets, fileName) {
+// view is the result of persist.readView() for a restored workbook: its
+// sheet is on screen, and each sheet gets its selection and scroll position.
+export function loadWorkbook(sheets, fileName, view) {
   if (!Array.isArray(sheets) || !sheets.length) {
     showStatus('The workbook has no sheets.', 'error');
     afterFailedReplace();
@@ -166,7 +198,11 @@ export function loadWorkbook(sheets, fileName) {
   S.sheet = null;
   setDirty(false);
   setState('editor');
-  const first = sheets.find((s) => s.visible !== false) || sheets[0];
+  let first = sheets.find((s) => s.visible !== false) || sheets[0];
+  if (view) {
+    for (const [name, v] of view.views) if (sheets.some((s) => s.name === name)) S.views.set(name, v);
+    first = sheets.find((s) => s.name === view.sheet) || first;
+  }
   showSheet(first.name);
   el.grid.focus({ preventScroll: true });
   emit('workbook');
@@ -194,6 +230,7 @@ function download() {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
   setDirty(false);
+  persist.changed();
   showStatus(`Downloaded ${S.fileName}.`, 'info');
 }
 

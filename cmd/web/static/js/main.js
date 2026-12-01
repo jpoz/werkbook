@@ -6,6 +6,7 @@
 
 import * as core from './core.js';
 import * as workbook from './workbook.js';
+import * as persist from './persist.js';
 import * as sheets from './sheets.js';
 import * as grid from './grid.js';
 import * as edit from './edit.js';
@@ -33,6 +34,7 @@ const modules = [
   ['clipboard', clipboard],
   ['grid', grid],
   ['workbook', workbook],
+  ['persist', persist],
   // Feature modules.
   ['ui', ui],
   ['history', history],

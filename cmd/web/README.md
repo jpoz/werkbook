@@ -34,12 +34,46 @@ static files from disk instead of the embedded copy) and `-watch <dir>`
   A build error shows in the log of the server, and the module that the
   directory has stays in use.
 - A change of a file in `static/` (a script, a style sheet, or the new
-  `werkbook.wasm`) loads the open pages again. The workbook is in the memory
-  of the page, so a reload closes it.
+  `werkbook.wasm`) loads the open pages again. Each page opens its workbook
+  again from the storage of the browser (see "Local state").
 - A change of the server itself (`cmd/web/*.go`) needs a new `make web-run`.
 
 The server finds changes with a poll of the file system (no dependency for
 file notification), so a reload comes up to one second after a save.
+
+## Local state
+
+The editor keeps the workbook of each tab in the browser
+(`static/js/persist.js`), so a load of the page shows it again: a reload by
+the user, the reload of `make web-run`, or a new visit. The data stays on the
+computer of the user.
+
+- What comes back: the workbook as `save()` writes it, the file name, the
+  mark for unsaved changes, the screen (editor or start screen), the sheet on
+  screen, and the selection and the scroll position of each sheet.
+- What does not come back: the undo history, the internal clipboard, and the
+  text of a cell edit that is still open. The module opens the stored bytes
+  with `open`, so a chart that the library made (a chart of an example) is a
+  chart of an opened file after a reload (`fixed: true`).
+- The workbook is in IndexedDB (database `werkbook`, one record for each tab
+  that changed a workbook). The write comes a short time after a change: 150
+  milliseconds for a small workbook, more for a workbook that takes a long
+  time to save.
+- The id of the record of a tab, and its view, are in `sessionStorage`. Two
+  tabs with different workbooks keep them apart. A tab with no record (a new
+  tab) shows the newest record, and gets a record of its own at its first
+  change. The records of the five newest other tabs stay; older records are
+  removed.
+- A page that goes away a moment after a change cannot wait for IndexedDB. It
+  puts the workbook in `sessionStorage` too, and the next load of the tab
+  moves it to IndexedDB. This copy has a limit of 3 MB; a larger workbook can
+  lose a change that was made in the last moment before the page went away.
+- A stored workbook that the module cannot open gives the start screen and an
+  error message. The record stays until a different workbook replaces it.
+- When the browser gives no storage, the editor works with no stored state.
+
+To start with no workbook, use "Open another file" and open or make a
+different one; there is no command that removes the stored records.
 
 ## JavaScript API contract
 
