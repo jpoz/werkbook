@@ -4,7 +4,7 @@ Werkbook supports **450** spreadsheet formula functions.
 
 | Function | Description | Category | Tests |
 |----------|-------------|----------|------:|
-| ABS | Returns the absolute value of a number. | Math & Trig | 27 |
+| ABS | Returns the absolute value of a number. | Math & Trig | 28 |
 | ACCRINT | Returns accrued interest for a security that pays periodic interest. | Financial | 19 |
 | ACCRINTM | Returns accrued interest for a security that pays interest at maturity. | Financial | 15 |
 | ACOS | Returns the arccosine of a number. | Math & Trig | 32 |
@@ -65,7 +65,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | CLEAN | Removes non-printing characters from text. | Text | 25 |
 | CODE | Returns the numeric code for the first character in text. | Text | 13 |
 | COLUMN | Returns the column number of a reference. | Information | 28 |
-| COLUMNS | Returns the number of columns in a reference or array. | Information | 38 |
+| COLUMNS | Returns the number of columns in a reference or array. | Information | 41 |
 | COMBIN | Returns the number of combinations for a given number of items. | Math & Trig | 40 |
 | COMBINA | Returns the number of combinations with repetitions. | Math & Trig | 31 |
 | COMPLEX | Builds a complex number from real and imaginary parts. | Engineering | 51 |
@@ -79,9 +79,9 @@ Werkbook supports **450** spreadsheet formula functions.
 | COSH | Returns the hyperbolic cosine of a number. | Math & Trig | 26 |
 | COT | Returns the cotangent of an angle. | Math & Trig | 26 |
 | COTH | Returns the hyperbolic cotangent of a number. | Math & Trig | 26 |
-| COUNT | Counts numeric values. | Statistical | 47 |
-| COUNTA | Counts non-empty values. | Statistical | 25 |
-| COUNTBLANK | Counts blank cells in a range. | Statistical | 41 |
+| COUNT | Counts numeric values. | Statistical | 53 |
+| COUNTA | Counts non-empty values. | Statistical | 26 |
+| COUNTBLANK | Counts blank cells in a range. | Statistical | 42 |
 | COUNTIF | Counts values that match one condition. | Statistical | 80 |
 | COUNTIFS | Counts values that match all supplied conditions. | Statistical | 51 |
 | COUPDAYBS | Returns the number of days from the coupon period start to settlement. | Financial | 17 |
@@ -152,7 +152,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | FACT | Returns the factorial of a number. | Math & Trig | 28 |
 | FACTDOUBLE | Returns the double factorial of a number. | Math & Trig | 30 |
 | FALSE | Returns the logical value FALSE. | Logical | 11 |
-| FILTER | Filters an array to rows or columns that meet a Boolean include mask. | Lookup & Reference | 111 |
+| FILTER | Filters an array to rows or columns that meet a Boolean include mask. | Lookup & Reference | 113 |
 | FIND | Returns the position of one text value inside another, case-sensitive. | Text | 48 |
 | FISHER | Returns the Fisher transformation of a correlation coefficient. | Statistical | 15 |
 | FISHERINV | Returns the inverse Fisher transformation. | Statistical | 15 |
@@ -185,8 +185,8 @@ Werkbook supports **450** spreadsheet formula functions.
 | HSTACK | Stacks arrays horizontally. | Lookup & Reference | 22 |
 | HYPERLINK | Creates a clickable hyperlink. | Lookup & Reference | 46 |
 | HYPGEOM.DIST | Returns the hypergeometric distribution. | Statistical | 64 |
-| IF | Returns one value when a condition is TRUE and another when it is FALSE. | Logical | 41 |
-| IFERROR | Returns a fallback value when a formula returns an error. | Logical | 85 |
+| IF | Returns one value when a condition is TRUE and another when it is FALSE. | Logical | 64 |
+| IFERROR | Returns a fallback value when a formula returns an error. | Logical | 86 |
 | IFNA | Returns a fallback value when a formula returns #N/A. | Information | 45 |
 | IFS | Evaluates conditions in order and returns the value for the first TRUE condition. | Logical | 32 |
 | IMABS | Returns the absolute value of a complex number. | Engineering | 38 |
@@ -214,7 +214,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | IMSUB | Subtracts one complex number from another. | Engineering | 34 |
 | IMSUM | Returns the sum of complex numbers. | Engineering | 37 |
 | IMTAN | Returns the tangent of a complex number. | Engineering | 28 |
-| INDEX | Returns a value or subrange at a row and column position. | Lookup & Reference | 143 |
+| INDEX | Returns a value or subrange at a row and column position. | Lookup & Reference | 147 |
 | INDIRECT | Turns text into a reference and returns its value. | Lookup & Reference | 63 |
 | INT | Rounds a number down to the nearest integer. | Math & Trig | 27 |
 | INTERCEPT | Returns the y-intercept of a linear regression line. | Statistical | 39 |
@@ -246,7 +246,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | LINEST | Returns linear regression statistics. | Statistical | 3 |
 | LN | Returns the natural logarithm of a number. | Math & Trig | 32 |
 | LOG | Returns the logarithm of a number in a chosen base. | Math & Trig | 35 |
-| LOG10 | Returns the base-10 logarithm of a number. | Math & Trig | 31 |
+| LOG10 | Returns the base-10 logarithm of a number. | Math & Trig | 36 |
 | LOGEST | Returns exponential regression statistics. | Statistical | 2 |
 | LOGNORM.DIST | Returns the lognormal distribution. | Statistical | 31 |
 | LOGNORM.INV | Returns the inverse of the lognormal cumulative distribution. | Statistical | 31 |
@@ -255,7 +255,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | MAKEARRAY | Builds an array by applying a lambda to row and column indexes. | Logical | 33 |
 | MAP | Applies a lambda element-by-element across one or more arrays. | Logical | 27 |
 | MATCH | Returns the relative position of a lookup value in a range or array. | Lookup & Reference | 81 |
-| MAX | Returns the largest numeric value. | Statistical | 42 |
+| MAX | Returns the largest numeric value. | Statistical | 44 |
 | MAXA | Returns the largest value, counting logical values and text coercions. | Statistical | 16 |
 | MAXIFS | Returns the maximum value that matches all supplied conditions. | Statistical | 46 |
 | MDETERM | Returns the determinant of a matrix. | Math & Trig | 33 |
@@ -309,7 +309,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | PERMUT | Returns the number of permutations for a number of objects. | Math & Trig | 39 |
 | PERMUTATIONA | Returns the number of permutations with repetitions. | Statistical | 41 |
 | PHI | Returns the standard normal density at a value. | Statistical | 35 |
-| PI | Returns the value of pi. | Math & Trig | 13 |
+| PI | Returns the value of pi. | Math & Trig | 14 |
 | PMT | Returns the periodic payment for a loan or annuity. | Financial | 5 |
 | POISSON.DIST | Returns the Poisson distribution. | Statistical | 26 |
 | POWER | Returns a number raised to a power. | Math & Trig | 49 |
@@ -345,8 +345,8 @@ Werkbook supports **450** spreadsheet formula functions.
 | ROUND | Rounds a number to a requested number of digits. | Math & Trig | 42 |
 | ROUNDDOWN | Rounds a number toward zero. | Math & Trig | 36 |
 | ROUNDUP | Rounds a number away from zero. | Math & Trig | 36 |
-| ROW | Returns the row number of a reference. | Information | 42 |
-| ROWS | Returns the number of rows in a reference or array. | Information | 44 |
+| ROW | Returns the row number of a reference. | Information | 43 |
+| ROWS | Returns the number of rows in a reference or array. | Information | 50 |
 | RRI | Returns an equivalent interest rate for investment growth. | Financial | 21 |
 | RSQ | Returns the square of the Pearson correlation coefficient. | Statistical | 42 |
 | SCAN | Returns the running accumulation produced by a lambda over an array. | Logical | 26 |
@@ -354,7 +354,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | SEC | Returns the secant of an angle. | Math & Trig | 26 |
 | SECH | Returns the hyperbolic secant of a number. | Math & Trig | 28 |
 | SECOND | Returns the second from a time or datetime value. | Date & Time | 16 |
-| SEQUENCE | Returns a sequence of numbers as an array. | Math & Trig | 116 |
+| SEQUENCE | Returns a sequence of numbers as an array. | Math & Trig | 118 |
 | SERIESSUM | Returns the sum of a power series. | Math & Trig | 27 |
 | SHEET | Returns the sheet index of a reference. | Information | 14 |
 | SHEETS | Returns the number of sheets in a reference or workbook scope. | Information | 8 |
@@ -374,17 +374,17 @@ Werkbook supports **450** spreadsheet formula functions.
 | STANDARDIZE | Returns a normalized value from a mean and standard deviation. | Statistical | 34 |
 | STDEV | Returns the sample standard deviation. | Statistical | 28 |
 | STDEV.P | Returns the population standard deviation. | Statistical | 32 |
-| STDEV.S | Returns the sample standard deviation. | Statistical | 45 |
+| STDEV.S | Returns the sample standard deviation. | Statistical | 47 |
 | STDEVA | Returns the sample standard deviation including logical values and text coercions. | Statistical | 28 |
 | STDEVP | Returns the population standard deviation. | Statistical | 11 |
 | STDEVPA | Returns the population standard deviation including logical values and text coercions. | Statistical | 30 |
 | STEYX | Returns the standard error of predicted y values in regression. | Statistical | 41 |
 | SUBSTITUTE | Replaces matching text within a string. | Text | 69 |
 | SUBTOTAL | Returns a subtotal using a selected aggregate function. | Math & Trig | 76 |
-| SUM | Returns the sum of supplied numbers. | Statistical | 124 |
-| SUMIF | Returns the sum of values that match one condition. | Statistical | 77 |
+| SUM | Returns the sum of supplied numbers. | Statistical | 335 |
+| SUMIF | Returns the sum of values that match one condition. | Statistical | 78 |
 | SUMIFS | Returns the sum of values that match all supplied conditions. | Statistical | 65 |
-| SUMPRODUCT | Returns the sum of pairwise products across arrays. | Statistical | 88 |
+| SUMPRODUCT | Returns the sum of pairwise products across arrays. | Statistical | 89 |
 | SUMSQ | Returns the sum of squares of the supplied values. | Statistical | 30 |
 | SUMX2MY2 | Returns the sum of the difference of squares of paired arrays. | Math & Trig | 55 |
 | SUMX2PY2 | Returns the sum of the sum of squares of paired arrays. | Math & Trig | 57 |
@@ -404,7 +404,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | TBILLEQ | Returns the bond-equivalent yield for a Treasury bill. | Financial | 34 |
 | TBILLPRICE | Returns the price per 100 face value for a Treasury bill. | Financial | 36 |
 | TBILLYIELD | Returns the yield for a Treasury bill. | Financial | 35 |
-| TEXT | Formats a value as text using a number format pattern. | Text | 134 |
+| TEXT | Formats a value as text using a number format pattern. | Text | 135 |
 | TEXTAFTER | Returns the text that appears after a delimiter. | Text | 34 |
 | TEXTBEFORE | Returns the text that appears before a delimiter. | Text | 34 |
 | TEXTJOIN | Joins text values with a delimiter. | Text | 69 |
@@ -414,7 +414,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | TOCOL | Flattens an array into a single column. | Lookup & Reference | 23 |
 | TODAY | Returns the current date. | Date & Time | 2 |
 | TOROW | Flattens an array into a single row. | Lookup & Reference | 47 |
-| TRANSPOSE | Swaps the rows and columns of an array. | Lookup & Reference | 58 |
+| TRANSPOSE | Swaps the rows and columns of an array. | Lookup & Reference | 60 |
 | TREND | Returns values along a linear trend. | Statistical | 10 |
 | TRIM | Removes extra spaces from text. | Text | 44 |
 | TRIMMEAN | Returns the mean after trimming values from both tails of a data set. | Statistical | 23 |
@@ -434,7 +434,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | VARP | Returns the population variance. | Statistical | 30 |
 | VARPA | Returns the population variance including logical values and text coercions. | Statistical | 22 |
 | VDB | Returns depreciation using the variable declining balance method. | Financial | 33 |
-| VLOOKUP | Looks up a value in the first column of a table and returns a value from another column. | Lookup & Reference | 89 |
+| VLOOKUP | Looks up a value in the first column of a table and returns a value from another column. | Lookup & Reference | 90 |
 | VSTACK | Stacks arrays vertically. | Lookup & Reference | 19 |
 | WEEKDAY | Returns the day of the week for a date. | Date & Time | 59 |
 | WEEKNUM | Returns the week number of a date. | Date & Time | 39 |
