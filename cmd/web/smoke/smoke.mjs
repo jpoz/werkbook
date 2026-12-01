@@ -904,8 +904,263 @@ function checksM4(wb) {
 }
 
 // ---------------------------------------------------------------------------
+// Number formats: format codes, the format of a cell, the preview, and the
+// codes of the "Format cells" dialog (static/js/numfmt.js).
+// ---------------------------------------------------------------------------
+
+function checksFormat(wb, numfmt) {
+  check("format: each function exists", () => {
+    for (const n of ["cellFormat", "formatPreview"]) assert.equal(typeof wb[n], "function", `${n} is missing`);
+  });
+
+  check("setStyle takes a format code; cellFormat gives it back", () => {
+    ok(wb.newWorkbook());
+    ok(wb.setCells("Sheet1", [
+      { row: 1, col: 1, input: "-1234.567" }, { row: 2, col: 1, input: "45730.5" }, { row: 3, col: 1, input: "7" },
+    ]));
+    assert.equal(ok(wb.cellFormat("Sheet1", 1, 1)).code, "General");
+    assert.equal(ok(wb.cellFormat("Sheet1", 99, 99)).code, "General");
+
+    const code = '"€"#,##0.00;("€"#,##0.00)';
+    let r = ok(wb.setStyle("Sheet1", R(1, 1, 1, 1), { numFmtCode: code }));
+    assertHistory(r.history);
+    assert.equal(r.history.undoLabel, "Format");
+    assert.equal(r.changed, 1);
+    ok(wb.setStyle("Sheet1", R(2, 1, 2, 1), { numFmtCode: "yyyy-mm-dd" }));
+    ok(wb.setStyle("Sheet1", R(3, 1, 3, 1), { numFmtCode: '"$"#,##0.00' }));
+    const cells = ok(wb.getRange("Sheet1", 1, 1, 3, 1)).cells;
+    assert.equal(cellAt(cells, 1, 1).display, "(€1,234.57)");
+    assert.equal(cellAt(cells, 1, 1).style.numFmt, "custom");
+    assert.equal(cellAt(cells, 2, 1).display, "2025-03-14");
+    assert.equal(cellAt(cells, 3, 1).style.numFmt, "currency", "the code of a preset gives the preset");
+    assert.equal(ok(wb.cellFormat("Sheet1", 1, 1)).code, code);
+
+    // The code is in the saved file.
+    const data = ok(wb.save()).data;
+    ok(wb.open(data));
+    assert.equal(ok(wb.cellFormat("Sheet1", 1, 1)).code, code);
+    assert.equal(cellAt(ok(wb.getRange("Sheet1", 1, 1, 1, 1)).cells, 1, 1).display, "(€1,234.57)");
+
+    r = ok(wb.setStyle("Sheet1", R(1, 1, 1, 1), { numFmtCode: "General" }));
+    assert.equal(ok(wb.cellFormat("Sheet1", 1, 1)).code, "General");
+    ok(wb.undo());
+    assert.equal(ok(wb.cellFormat("Sheet1", 1, 1)).code, code);
+
+    const depth = ok(wb.history()).history.depth;
+    fails(wb.setStyle("Sheet1", R(1, 1, 1, 1), { numFmtCode: "abc" }), /not valid/);
+    fails(wb.setStyle("Sheet1", R(1, 1, 1, 1), { numFmtCode: "" }), /empty/);
+    fails(wb.setStyle("Sheet1", R(1, 1, 1, 1), { numFmtCode: 5 }));
+    fails(wb.setStyle("Sheet1", R(1, 1, 1, 1), { numFmtCode: "0.00", numFmt: "number" }), /numFmt/);
+    fails(wb.cellFormat("Nope", 1, 1), /not found/);
+    fails(wb.cellFormat("Sheet1", 0, 1));
+    fails(wb.cellFormat("Sheet1"));
+    assert.equal(ok(wb.history()).history.depth, depth, "a failure makes no undo step");
+  });
+
+  check("formatPreview formats the number of a cell, or a sample value", () => {
+    ok(wb.newWorkbook());
+    ok(wb.setCells("Sheet1", [{ row: 1, col: 1, input: "=2.5*2" }, { row: 2, col: 1, input: "pen" }]));
+    assert.deepEqual(ok(wb.formatPreview("0.000", "Sheet1", 1, 1)), { ok: true, display: "5.000", sample: false });
+    assert.deepEqual(ok(wb.formatPreview("0.0", "Sheet1", 2, 1)), { ok: true, display: "1234.6", sample: true });
+    assert.deepEqual(ok(wb.formatPreview("0.0%")), { ok: true, display: "12.3%", sample: true });
+    assert.equal(ok(wb.formatPreview("mmmm d, yyyy", null)).display, "March 14, 2025");
+    assert.equal(ok(wb.formatPreview("General", undefined)).display, "1234.567");
+    fails(wb.formatPreview("abc"), /not valid/);
+    fails(wb.formatPreview(""), /empty/);
+    fails(wb.formatPreview());
+    fails(wb.formatPreview(5));
+    fails(wb.formatPreview("0", "Nope", 1, 1), /not found/);
+    fails(wb.formatPreview("0", "Sheet1", 0, 1));
+    fails(wb.formatPreview("0", "Sheet1"));
+    assert.equal(ok(wb.history()).history.depth, 1, "a preview makes no undo step");
+  });
+
+  check("a cell with the Text format keeps a number as text", () => {
+    ok(wb.newWorkbook());
+    ok(wb.setStyle("Sheet1", R(1, 1, 3, 1), { numFmtCode: "@" }));
+    assert.equal(ok(wb.cellFormat("Sheet1", 2, 1)).code, "@");
+    ok(wb.setCells("Sheet1", [{ row: 1, col: 1, input: "007" }, { row: 2, col: 1, input: "=1+2" }, { row: 3, col: 2, input: "007" }]));
+    const cells = ok(wb.getRange("Sheet1", 1, 1, 3, 2)).cells;
+    assert.equal(cellAt(cells, 1, 1).type, "string");
+    assert.equal(cellAt(cells, 1, 1).display, "007");
+    assert.equal(cellAt(cells, 2, 1).display, "3", "a formula is a formula");
+    assert.equal(cellAt(cells, 3, 2).type, "number", "a cell with the general format");
+  });
+
+  // Each format code that the dialog can make: parseCode gives the settings
+  // back, and the engine accepts the code.
+  check("the codes of the Format cells dialog are valid for the engine", () => {
+    const specs = [];
+    for (const [category] of numfmt.CATEGORIES) {
+      if (category === "custom") continue;
+      const base = { ...numfmt.DEFAULTS, category };
+      if (category === "date") {
+        for (const date of numfmt.DATE_CODES) specs.push({ ...base, date });
+      } else if (category === "time") {
+        for (const time of numfmt.TIME_CODES) specs.push({ ...base, time });
+      } else if (category === "general" || category === "text") {
+        specs.push(base);
+      } else {
+        for (const decimals of [0, 1, 2, numfmt.MAX_DECIMALS]) {
+          if (category === "percent" || category === "scientific") {
+            specs.push({ ...base, decimals });
+            continue;
+          }
+          for (const negative of ["minus", "parens"]) {
+            if (category === "number") {
+              for (const separator of [true, false]) specs.push({ ...base, decimals, negative, separator });
+            } else {
+              for (const symbol of numfmt.SYMBOLS) specs.push({ ...base, decimals, negative, symbol });
+            }
+          }
+        }
+      }
+    }
+    assert.equal(specs.length, 80);
+    ok(wb.newWorkbook());
+    for (const spec of specs) {
+      const code = numfmt.buildCode(spec);
+      assert.deepEqual(numfmt.parseCode(code), spec, `parseCode(${code})`);
+      const p = ok(wb.formatPreview(code));
+      assert.ok(p.display.length > 0, `${code} gives no text`);
+      ok(wb.setStyle("Sheet1", R(1, 1, 1, 1), { numFmtCode: code }));
+      assert.deepEqual(numfmt.parseCode(ok(wb.cellFormat("Sheet1", 1, 1)).code), spec, `cellFormat after ${code}`);
+    }
+
+    const show = (spec, value) => {
+      ok(wb.setCell("Sheet1", 2, 1, value));
+      return ok(wb.formatPreview(numfmt.buildCode({ ...numfmt.DEFAULTS, ...spec }), "Sheet1", 2, 1)).display;
+    };
+    assert.equal(show({ category: "number" }, "-1234.567"), "-1,234.57");
+    assert.equal(show({ category: "number", separator: false, decimals: 0, negative: "parens" }, "-1234.567"), "(1235)");
+    assert.equal(show({ category: "currency" }, "1234.5"), "$1,234.50");
+    assert.equal(show({ category: "currency", symbol: "£", decimals: 0, negative: "parens" }, "-20"), "(£20)");
+    assert.equal(show({ category: "percent", decimals: 1 }, "0.075"), "7.5%");
+    assert.equal(show({ category: "scientific" }, "1234.5"), "1.23E+03");
+    assert.equal(show({ category: "date", date: "yyyy-mm-dd" }, "45730.5"), "2025-03-14");
+    assert.equal(show({ category: "time", time: "h:mm AM/PM" }, "45730.5"), "12:00 PM");
+
+    // A code that the dialog cannot make is a custom code.
+    for (const code of ['0.00" kg"', "[$-409]d-mmm-yyyy", "#,##0.00;[Red]-#,##0.00", '"CHF"#,##0.00', "0." + "0".repeat(11)]) {
+      const spec = numfmt.parseCode(code);
+      assert.equal(spec.category, "custom", code);
+      assert.equal(numfmt.buildCode(spec), code);
+    }
+    assert.equal(numfmt.parseCode("").category, "general");
+    assert.equal(numfmt.parseCode("GENERAL").category, "general");
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Import of CSV text.
+// ---------------------------------------------------------------------------
+
+function checksImport(wb) {
+  check("import: each function exists", () => {
+    for (const n of ["importCSV", "importCSVSheet"]) assert.equal(typeof wb[n], "function", `${n} is missing`);
+  });
+
+  check("importCSV writes the fields at a cell as one undo step", () => {
+    ok(wb.newWorkbook());
+    ok(wb.setCell("Sheet1", 3, 3, "old"));
+    const r = ok(wb.importCSV("Sheet1", 2, 2, "name,qty\r\n\"pen, blue\",\r\n02134,=1+2\r\n"));
+    assertHistory(r.history);
+    assert.equal(r.history.undoLabel, "Import");
+    assert.equal(r.history.depth, 2);
+    assert.equal(r.sheet, "Sheet1");
+    assert.deepEqual(r.range, R(2, 2, 4, 3));
+    assert.equal(r.changed, 6);
+    assert.equal(r.skipped, 0);
+    assert.equal(r.clipped, false);
+    assert.equal(r.delimiter, ",");
+    assert.deepEqual(r.sheets.map((s) => s.name), ["Sheet1"]);
+    const cells = ok(wb.getRange("Sheet1", 1, 1, 5, 5)).cells;
+    assert.equal(cellAt(cells, 3, 2).display, "pen, blue");
+    assert.equal(cellAt(cells, 3, 3), undefined, "an empty field clears its cell");
+    assert.equal(cellAt(cells, 4, 2).type, "string", "a number with leading zeros stays text");
+    assert.equal(cellAt(cells, 4, 3).display, "3");
+    ok(wb.undo());
+    assert.equal(cellAt(ok(wb.getRange("Sheet1", 1, 1, 5, 5)).cells, 3, 3).display, "old");
+  });
+
+  check("importCSV reads the options and rejects bad arguments", () => {
+    ok(wb.newWorkbook());
+    let r = ok(wb.importCSV("Sheet1", 1, 1, "a,b;c", { delimiter: ";" }));
+    assert.equal(r.delimiter, ";");
+    assert.deepEqual(r.range, R(1, 1, 1, 2));
+    r = ok(wb.importCSV("Sheet1", 1, 1, "a\tb", null));
+    assert.equal(r.delimiter, "\t");
+    ok(wb.importCSV("Sheet1", 1, 1, "a", undefined));
+    ok(wb.importCSV("Sheet1", 1, 1, "a", {}));
+    const depth = ok(wb.history()).history.depth;
+    fails(wb.importCSV("Sheet1", 1, 1, "a,b", { delimiter: "x" }), /delimiter/);
+    fails(wb.importCSV("Sheet1", 1, 1, "a,b", { separator: "," }), /opts/);
+    fails(wb.importCSV("Sheet1", 1, 1, "a,b", [","]), /object/);
+    fails(wb.importCSV("Sheet1", 1, 1, "a,b", ","), /object/);
+    fails(wb.importCSV("Sheet1", 1, 1, ""), /no data/);
+    fails(wb.importCSV("Sheet1", 1, 1, 5));
+    fails(wb.importCSV("Sheet1", 0, 1, "a"));
+    fails(wb.importCSV("Sheet1", 1.5, 1, "a"));
+    fails(wb.importCSV("Nope", 1, 1, "a"), /not found/);
+    fails(wb.importCSV("Sheet1", 1, 1));
+    assert.equal(ok(wb.history()).history.depth, depth, "a failure makes no undo step");
+  });
+
+  check("importCSVSheet adds a sheet with the data as one undo step", () => {
+    ok(wb.newWorkbook());
+    let r = ok(wb.importCSVSheet("sales: 2024", "item;qty\npen;2\nink;3\n"));
+    assertHistory(r.history);
+    assert.equal(r.history.undoLabel, "Import");
+    assert.equal(r.history.depth, 1);
+    assert.equal(r.sheet, "sales_ 2024");
+    assert.deepEqual(r.sheets.map((s) => s.name), ["Sheet1", "sales_ 2024"]);
+    assert.deepEqual(r.range, R(1, 1, 3, 2));
+    assert.equal(r.changed, 6);
+    assert.equal(r.skipped, 0);
+    assert.equal(r.clipped, false);
+    assert.equal(r.delimiter, ";");
+    assert.equal(cellAt(ok(wb.getRange(r.sheet, 1, 1, 3, 2)).cells, 3, 2).type, "number");
+
+    // A name that a sheet has gets a number.
+    assert.equal(ok(wb.importCSVSheet("SHEET1", "a", { delimiter: "," })).sheet, "SHEET1 (2)");
+
+    let h = ok(wb.undo());
+    assert.equal(h.label, "Import");
+    h = ok(wb.undo());
+    assert.deepEqual(h.sheets.map((s) => s.name), ["Sheet1"]);
+    assert.equal(h.sheet, "Sheet1");
+    assert.equal(h.select, null);
+    h = ok(wb.redo());
+    assert.equal(h.sheet, "sales_ 2024");
+    assert.equal(cellAt(ok(wb.getRange(h.sheet, 1, 1, 3, 2)).cells, 2, 1).display, "pen");
+
+    // The sheet is in the saved file.
+    const data = ok(wb.save()).data;
+    assert.deepEqual(ok(wb.open(data)).sheets.map((s) => s.name), ["Sheet1", "sales_ 2024"]);
+
+    fails(wb.importCSVSheet("x", "\n\n"), /no data/);
+    fails(wb.importCSVSheet("x", "a", { delimiter: "" + 5 }), /delimiter/);
+    fails(wb.importCSVSheet(5, "a"));
+    fails(wb.importCSVSheet("x"));
+    assert.equal(ok(wb.sheets()).sheets.length, 2, "a failure adds no sheet");
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Timing (information only, not a gate).
 // ---------------------------------------------------------------------------
+
+function timingImport(wb) {
+  ok(wb.newWorkbook());
+  const rows = 20000;
+  const lines = ["id,name,qty,price,note"];
+  for (let i = 1; i <= rows; i++) lines.push(`${i},item ${i},${i % 17},${(i * 1.25).toFixed(2)},"note, ${i}"`);
+  const text = lines.join("\n");
+  const start = performance.now();
+  const r = ok(wb.importCSVSheet("big", text));
+  const ms = performance.now() - start;
+  console.log(`info importCSVSheet of ${r.changed} cells (${(text.length / 1e6).toFixed(1)} MB): ${ms.toFixed(0)} ms`);
+}
 
 function timingFormulaContext(wb) {
 	const text = '=IF(SUMIFS(Sales!$C:$C,Sales!$A:$A,$A2,Sales!$B:$B,">="&B$1)>0,VLOOKUP($A2,Data!$A$1:$D$100,3,FALSE),SU';
@@ -955,7 +1210,12 @@ function run() {
   else console.log("skip M4 (setFreeze is not in the module)");
   if (typeof wb.setChart === "function") checksCharts(wb);
   else console.log("skip chart edits (setChart is not in the module)");
+  if (typeof wb.cellFormat === "function") checksFormat(wb, numfmt);
+  else console.log("skip number formats (cellFormat is not in the module)");
+  if (typeof wb.importCSV === "function") checksImport(wb);
+  else console.log("skip import (importCSV is not in the module)");
   if (typeof wb.formulaContext === "function") timingFormulaContext(wb);
+  if (typeof wb.importCSVSheet === "function") timingImport(wb);
   timing(wb);
   console.log(`ALL OK (${count} checks)`);
 }
@@ -973,6 +1233,12 @@ globalThis.onWerkbookReady = () => {
   clearTimeout(timer);
   process.exit(0);
 };
+
+// numfmt.js is a module of the UI with no import and no use of the DOM. A
+// data URL loads it as an ES module in each version of Node.
+const numfmt = await import(
+  `data:text/javascript;base64,${fs.readFileSync(path.join(dir, "js/numfmt.js")).toString("base64")}`
+);
 
 await import(pathToFileURL(path.join(dir, "wasm_exec.js")).href);
 const go = new globalThis.Go();

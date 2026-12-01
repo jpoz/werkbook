@@ -4,7 +4,7 @@
 // move of the rows are done by the engine (currentRegion, sortRange). While
 // the engine does not have these functions, the buttons are disabled.
 
-import { S, el, api, mutate, on, showStatus } from './core.js';
+import { S, el, api, mutate, on, showStatus, registerCommands } from './core.js';
 import { selRange, isSingleSelection, usedClamp } from './grid.js';
 import { toolButton, engineHas } from './ui.js';
 
@@ -65,6 +65,14 @@ export function init() {
       onClick: () => sort(true),
     }),
   );
+  registerCommands([
+    {
+      id: 'sort-asc', title: 'Sort ascending (A to Z)', group: 'Data', keywords: 'order smallest first', enabled: canSort, run: () => sort(false),
+    },
+    {
+      id: 'sort-desc', title: 'Sort descending (Z to A)', group: 'Data', keywords: 'order largest first reverse', enabled: canSort, run: () => sort(true),
+    },
+  ]);
   refresh();
   on('workbook', refresh);
   on('sheet', refresh);

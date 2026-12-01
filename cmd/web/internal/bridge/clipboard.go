@@ -320,6 +320,11 @@ func (s *Session) Paste(sheet string, dst Range, text string, clipID *string) (P
 	err = s.mutate(labelPaste, func(rec *recorder) error {
 		rec.setSheet(sheet)
 		rec.setRange(target)
+		if !internal {
+			var err error
+			res.Changed, res.Skipped, err = writeFields(rec, sh, target, grid, merges, spills, inputSnapshot)
+			return err
+		}
 		for row := target.Row1; row <= target.Row2; row++ {
 			for col := target.Col1; col <= target.Col2; col++ {
 				// A follower is read-only unless its anchor is written too.
@@ -327,25 +332,13 @@ func (s *Session) Paste(sheet string, dst Range, text string, clipID *string) (P
 					res.Skipped++
 					continue
 				}
-				i, j := (row-target.Row1)%h, (col-target.Col1)%w
-
-				var snap werkbook.CellSnapshot
-				if internal {
-					srcPos := cellPos{col: clip.rg.Col1 + j, row: clip.rg.Row1 + i}
-					snap = clip.cells[srcPos]
-					if f := snap.Formula(); f != "" {
-						snap = snap.WithFormula(pastedFormula(f, clip, sheet, col-srcPos.col, row-srcPos.row))
-					}
-				} else {
-					// A merged range takes text in its top-left cell only.
-					if coveredByMerge(merges, row, col) {
-						continue
-					}
-					field := ""
-					if j < len(grid[i]) {
-						field = grid[i][j]
-					}
-					snap = inputSnapshot(sh.SnapshotCell(col, row), field)
+				srcPos := cellPos{
+					col: clip.rg.Col1 + (col-target.Col1)%w,
+					row: clip.rg.Row1 + (row-target.Row1)%h,
+				}
+				snap := clip.cells[srcPos]
+				if f := snap.Formula(); f != "" {
+					snap = snap.WithFormula(pastedFormula(f, clip, sheet, col-srcPos.col, row-srcPos.row))
 				}
 				if err := rec.write(sh, col, row, snap); err != nil {
 					return err
@@ -360,6 +353,44 @@ func (s *Session) Paste(sheet string, dst Range, text string, clipID *string) (P
 	}
 	res.History = s.History()
 	return res, nil
+}
+
+// writeFields writes a grid of text fields to target. toSnap gives the cell
+// state for a field (inputSnapshot for the input rules). The grid repeats
+// when target is larger than the grid; a row that is shorter than the grid
+// gives empty fields. An empty field clears the cell, and the styles of the
+// cells stay. A merged range takes text in its top-left cell only. A spill
+// follower is read-only (skipped) unless its anchor is in target too. It is
+// the text path of Paste and of ImportCSV.
+func writeFields(
+	rec *recorder, sh *werkbook.Sheet, target Range, grid [][]string, merges []Range, spills []rect,
+	toSnap func(base werkbook.CellSnapshot, field string) werkbook.CellSnapshot,
+) (changed, skipped int, err error) {
+	h, w := len(grid), 0
+	for _, row := range grid {
+		w = max(w, len(row))
+	}
+	for row := target.Row1; row <= target.Row2; row++ {
+		for col := target.Col1; col <= target.Col2; col++ {
+			if anchor, ok := followerAnchor(spills, row, col); ok && !target.contains(anchor.row, anchor.col) {
+				skipped++
+				continue
+			}
+			if coveredByMerge(merges, row, col) {
+				continue
+			}
+			i, j := (row-target.Row1)%h, (col-target.Col1)%w
+			field := ""
+			if j < len(grid[i]) {
+				field = grid[i][j]
+			}
+			if err := rec.write(sh, col, row, toSnap(sh.SnapshotCell(col, row), field)); err != nil {
+				return changed, skipped, err
+			}
+			changed++
+		}
+	}
+	return changed, skipped, nil
 }
 
 // pastedFormula returns the formula text for an internal paste on dstSheet,

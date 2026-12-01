@@ -5,7 +5,7 @@ import {
   MAX_ROWS, MAX_COLS, DEF_ROW_H, DEF_COL_W, HEADER_H, MIN_ROWS, MIN_COLS, ROW_GROW, COL_GROW,
   ROW_BLOCK, COL_BLOCK, MAX_CANVAS_PX,
   el, S, darkQuery, clamp, cellKey, colName, addrOf, parseRef, makeAxis, luminance, isHexColor,
-  showStatus, rawCall, api, on, emit, runKey,
+  showStatus, rawCall, api, on, emit, runKey, registerCommands, editorIdle,
 } from './core.js';
 import { setDirty } from './workbook.js';
 import { showSheet, refreshSheets } from './sheets.js';
@@ -836,12 +836,7 @@ function onGridKey(e) {
   }
   if (mod && !e.altKey && (e.key === 'a' || e.key === 'A')) {
     e.preventDefault();
-    const info = sheetInfo();
-    setSelection(
-      { row: 1, col: 1 },
-      { row: Math.max(1, info ? info.maxRow : 1), col: Math.max(1, info ? info.maxCol : 1) },
-      { scroll: false },
-    );
+    selectUsed();
     return;
   }
   if (!mod && !e.altKey && !e.isComposing && e.key.length === 1) {
@@ -849,6 +844,16 @@ function onGridKey(e) {
     // the typed character into the editor.
     if (!startEdit('type', '')) e.preventDefault();
   }
+}
+
+// selectUsed selects the used range of the sheet (Ctrl+A).
+function selectUsed() {
+  const info = sheetInfo();
+  setSelection(
+    { row: 1, col: 1 },
+    { row: Math.max(1, info ? info.maxRow : 1), col: Math.max(1, info ? info.maxCol : 1) },
+    { scroll: false },
+  );
 }
 
 function jumpTo(text) {
@@ -879,6 +884,20 @@ function jumpTo(text) {
 
 export function init() {
   on('write', afterWrite);
+  registerCommands([
+    {
+      id: 'select-all', title: 'Select all cells with data', group: 'Edit', keys: 'mod+A', keywords: 'used range', enabled: editorIdle, run: selectUsed,
+    },
+    {
+      id: 'goto-cell',
+      title: 'Go to cell…',
+      group: 'Go to',
+      keywords: 'jump address reference name box',
+      enabled: editorIdle,
+      // The name box takes a cell address ("B5", "Sheet2!A1") and Enter.
+      run: () => el.nameBox.focus(),
+    },
+  ]);
 
   el.grid.addEventListener('mousedown', onGridMouseDown);
   el.grid.addEventListener('contextmenu', onHeaderMenu);

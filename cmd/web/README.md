@@ -75,6 +75,31 @@ computer of the user.
 To start with no workbook, use "Open another file" and open or make a
 different one; there is no command that removes the stored records.
 
+## Command panel
+
+Ctrl+K (Cmd+K on a Mac), or the button "Commands" at the right of the sheet
+tabs, opens a panel with the commands of the editor
+(`static/js/palette.js`). The user types a part of a command name, moves
+with the arrow keys and runs the command with Enter. Escape closes the
+panel.
+
+- With no text, the panel shows all commands by group: File, Edit, Format,
+  Data, Rows and columns, Sheets, Go to. With text, it shows the commands
+  that have each word of the text in their title, their group or their
+  keywords, the best fit first.
+- A command that is not available now (for example "Redo" with nothing to
+  redo) shows dimmed and cannot run.
+- The panel has the commands of the toolbar, of the menus and of the keys,
+  and one "Go to sheet" command for each other sheet. The commands for rows
+  and columns use the rows and the columns of the selection.
+- The key works with the focus in each part of the editor. An open cell
+  edit is committed first. The panel does not open on the start screen or
+  while a dialog is open.
+- A module adds its commands in its `init()` with `registerCommands` of
+  `static/js/core.js`: an array of commands, or a function that returns an
+  array when the commands follow the state. The comment of that function
+  has the fields of a command.
+
 ## JavaScript API contract
 
 The WASM module sets `globalThis.werkbook` and then calls
@@ -90,8 +115,9 @@ Each function returns a plain object:
 The functions do not throw for usual errors. A failure does not change the
 workbook and does not change the undo history.
 
-The contract is in five parts: the base functions in this section, and one
-section for each milestone of stage 2. Where a later section changes a
+The contract is in these parts: the base functions in this section, one
+section for each milestone of stage 2, and one section for each later
+addition (charts, examples, import, number formats). Where a later section changes a
 function or a type of an earlier section, the later section is correct, and
 the tables of this section show the final form.
 
@@ -108,8 +134,9 @@ the tables of this section show the final form.
 | Layout | `setColWidth`, `setRowHeight`, `setFreeze` | Milestone 2, milestone 4 |
 | Navigation | `findEdge`, `currentRegion` | Milestone 2 |
 | Structure | `insertRows`, `deleteRows`, `insertCols`, `deleteCols` | Milestone 3 |
-| Format | `setStyle` | Milestone 3 |
+| Format | `setStyle`, `cellFormat`, `formatPreview` | Milestone 3, "Number formats" |
 | Data | `sortRange`, `find`, `replace`, `replaceAll` | Milestone 4 |
+| Import | `importCSV`, `importCSVSheet` | "Import" |
 
 ### Types
 
@@ -165,6 +192,8 @@ type CellStyle = {
 - Text that parses as a number is a number.
 - Text that starts with `'` is a string without the apostrophe.
 - All other text is a string.
+- In a cell with the Text format (`@`), a number and `TRUE` / `FALSE` are
+  strings, as they were typed (see "Contract additions: number formats").
 
 After a write, formulas that depend on the cell can have new values. The UI
 must call `getRange` again for the visible range.
@@ -894,3 +923,193 @@ type Example = { id: string; title: string; description: string; fileName: strin
 - The charts of an example are charts that the library made, so they follow
   an insert and a delete of rows and columns, with undo.
 
+## Contract additions: import
+
+The editor puts the data of a CSV file into the open workbook: the button
+"Import CSV" next to the sheet tabs, or a drop of a `.csv`, `.tsv`, `.tab` or
+`.txt` file on the editor. A dialog asks where the data goes: a new sheet, or
+the sheet on screen from the first cell of the selection. The UI reads the
+file and gives its text to the module.
+
+```ts
+type ImportOptions = {
+  delimiter?: "," | ";" | "\t" | "|"; // absent or "": the module finds it from the text
+};
+
+type ImportResult = {
+  history: HistoryState;
+  sheet: string;        // the sheet that has the data; for importCSVSheet, the name that the new sheet got
+  sheets: SheetInfo[];
+  range: Range;         // the range of the data on the sheet
+  changed: number;      // the number of cells that were written
+  skipped: number;      // read-only spill cells that were not written (importCSV)
+  clipped: boolean;     // true when a part of the data did not fit on the sheet
+  delimiter: string;    // the delimiter that was used
+};
+```
+
+| Function | Result fields |
+| --- | --- |
+| `importCSV(sheet, row, col, text: string, opts?: ImportOptions)` | `ImportResult`. The first field goes to `row`, `col`. |
+| `importCSVSheet(name: string, text: string, opts?: ImportOptions)` | `ImportResult`. The data goes to a new sheet at the end of the workbook, from A1. |
+
+The rules of milestone 1 apply: a failure changes nothing, object arguments
+are strict, and each successful call is one undo step (label `Import`).
+
+### The text
+
+- The format is that of the clipboard text of `paste`, with the delimiter in
+  the place of the tab: `\n`, `\r\n` and `\r` end a row. A field that starts
+  with a quote is a quoted field: it can have the delimiter and line ends,
+  and two quotes in it are one quote. A quote in a different position is
+  literal. Rows can have different numbers of fields.
+- A byte order mark at the start of the text is not data.
+- Empty rows at the end of the text and empty columns at its right are not
+  part of the data. Text with no data fails (`the text has no data`).
+- With no `delimiter`, the module reads the first 50 rows with each of the
+  four delimiters. It uses the delimiter that gives the same number of
+  fields (two or more) on the largest part of the rows; when two delimiters
+  are equal, the one that gives more fields, then the sequence comma,
+  semicolon, tab, vertical bar. Text with one column gives a comma.
+- The UI decodes the file: UTF-16 when the file starts with a byte order
+  mark of UTF-16, else UTF-8, and Windows-1252 when the bytes are not valid
+  UTF-8. For a `.tsv` or `.tab` file it sends the tab as the delimiter. It
+  does not read a file that is larger than 64 MB.
+
+### The cells
+
+- Each field goes through the input rules of `setCell`: a number, `TRUE` or
+  `FALSE`, a formula (text that starts with `=`), or text. An import must
+  not change the data of a file, so a field stays text, as it is, in three
+  cases where the input rules would change it:
+  - It starts with an apostrophe (the input rules remove the apostrophe).
+  - It is a number with leading zeros: a postal code or an id (`02134`).
+  - It is a number with more than 15 significant digits. A cell cannot hold
+    such a number exactly (a card number, a long id).
+- A number with a decimal comma (`1,50`) and a date (`2024-01-15`) are text,
+  as they are for a user who types them.
+
+### `importCSV`
+
+- It is a text paste at one cell, with the rules above for the fields: an
+  empty field clears its cell, the styles of the cells stay, a spill
+  follower is skipped (`skipped`) unless its anchor is in the range, and a
+  merged range takes a field in its top-left cell only.
+- `changed` counts as `paste` does. `undo()` returns `select` = `range`.
+- Data that goes past the last row or column of the sheet is cut; `clipped`
+  is true.
+- Data of more than 200,000 cells (rows x columns) fails. `importCSVSheet`
+  has a higher limit.
+
+### `importCSVSheet`
+
+- `name` is a suggestion for the name of the sheet; the UI sends the file
+  name with no extension. The module makes a valid name from it: each of the
+  characters `\ / ? * [ ] :` and each control character becomes `_`, spaces
+  and apostrophes at the two ends are removed, and the name is cut to 31
+  characters (UTF-16 code units, as in Excel). An empty name becomes
+  `Import`. When a sheet has the name (letter case is not important), the
+  name gets a number: `data (2)`. `sheet` is the name that was used.
+- `changed` is the number of fields that are not empty. `skipped` is 0.
+- At most 2,000,000 fields that are not empty. Data of more than 1,048,576
+  rows or 16,384 columns is cut; `clipped` is true.
+- An undo removes the sheet, and a redo makes it again with its data.
+  `undo()` and `redo()` return `select: null`; an undo shows the last sheet
+  of the workbook, as an undo of `addSheet` does.
+- The step holds the fields for a redo, and its cost in the history is the
+  number of fields that are not empty. An import of more than 500,000 such
+  fields still runs. The history is then cleared and the result has
+  `history.cleared: true`; the import cannot be undone.
+
+## Contract additions: number formats
+
+The editor has a "Format cells" dialog for the number format of the
+selection: general, number, currency, percent, scientific, date, time, text,
+and a custom format code. It opens from the context menu of the cells
+("Format cells…"), from the key Ctrl+1, and from "More formats…" of the
+format control of the toolbar. The presets of milestone 3 stay as they are.
+
+```ts
+// Addition to StylePatch (setStyle).
+type StylePatch = {
+  // ...the fields of milestone 3
+  numFmtCode?: string; // a number format code of Excel: "0.000", "yyyy-mm-dd", "General", "@"
+};
+```
+
+| Function | Result fields |
+| --- | --- |
+| `cellFormat(sheet, row, col)` | `code: string` |
+| `formatPreview(code: string, sheet?, row?, col?)` | `display: string`, `sample: boolean` |
+
+### `setStyle` with `numFmtCode`
+
+- `numFmtCode` gives the cells a number format code. A patch has `numFmt`
+  or `numFmtCode`, not the two. All other rules of `setStyle` apply: one
+  undo step with the label `Format`, the limit to the used range, and no
+  step for a call that changes no style.
+- `"General"` (any letter case) removes the number format. `"@"` is the Text
+  format. Spaces at the two ends of the code are removed.
+- A code fails when it is empty, when it has more than 255 characters, and
+  when the format engine of the library cannot format a number with it
+  (`the format code "abc" is not valid`). The engine is the only check: it
+  accepts most codes of Excel, but it is not the validator of Excel.
+- A code of a built-in format of OOXML is stored as the ID of that format,
+  as Excel does (`0.00` is the ID 2). Each other code is stored as text.
+- `getRange` reports the format in `style.numFmt` as before: the name of a
+  preset when the code is the code of that preset (`"$"#,##0.00` is
+  `currency`), else `custom`.
+- The display text does not use the colors of a format code (`[Red]`).
+
+### `cellFormat`
+
+- `code` is the number format code of the cell: the code of the file, the
+  code of a built-in format, or `General`. A cell that does not exist, and a
+  built-in format that the module does not know, give `General`.
+
+### `formatPreview`
+
+- `display` is the text that a number shows with the format code. The call
+  changes nothing.
+- With `sheet`, `row` and `col`, the number is the value of that cell (for a
+  formula cell, its result). `sample` is then false.
+- With no cell (`sheet` absent or `null`), and for a cell that has no number
+  (an empty cell, text, a boolean, an error), the number is a sample value
+  and `sample` is true: 14 March 2025, 13:30:55 for a date or time format,
+  `0.1234` for a format with a percent sign, and `1234.567` for all other
+  formats.
+- It fails for a code that `setStyle` rejects, with the same message.
+
+### The Text format
+
+- A cell with the Text format (`@`, or the built-in format 49) keeps a
+  number and `TRUE` / `FALSE` as the text that was typed: `007` stays
+  `007`. This applies to `setCell`, `setCells`, a text `paste`, `replace`
+  and `importCSV`.
+- A formula is a formula in a text cell too. Excel shows the text of the
+  formula there; this editor calculates it.
+- A number that the cell had before it got the Text format stays a number.
+
+### The dialog
+
+- The dialog starts with the format of the active cell (`cellFormat`) and
+  shows the value of that cell with the format of its settings
+  (`formatPreview`). "Apply" is one `setStyle` call for the selection with
+  `numFmtCode`.
+- `static/js/numfmt.js` has the settings and their format codes. The smoke
+  test gives each code that the dialog can make to the module.
+
+  | Category | Settings | Format code |
+  | --- | --- | --- |
+  | General | | `General` |
+  | Number | decimal places (0 to 10), thousands separator, negative numbers | `#,##0.00`, `0.00`, `#,##0.00;(#,##0.00)` |
+  | Currency | decimal places, symbol (`$ € £ ¥ ₹`), negative numbers | `"$"#,##0.00`, `"$"#,##0.00;("$"#,##0.00)` |
+  | Percent | decimal places | `0.00%` |
+  | Scientific | decimal places | `0.00E+00` |
+  | Date | one of ten formats | for example `yyyy-mm-dd` |
+  | Time | one of four formats | for example `h:mm AM/PM` |
+  | Text | | `@` |
+  | Custom | a format code | the code |
+
+- A format of a cell that the dialog cannot make from its settings shows in
+  the category "Custom".

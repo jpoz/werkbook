@@ -20,6 +20,9 @@
 <link rel="stylesheet" href="css/find.css">
 <link rel="stylesheet" href="css/charts.css">
 <link rel="stylesheet" href="css/chartedit.css">
+<link rel="stylesheet" href="css/import.css">
+<link rel="stylesheet" href="css/formatcells.css">
+<link rel="stylesheet" href="css/palette.css">
 </head>
 <body data-state="loading">
 
@@ -104,7 +107,11 @@
 
   <footer id="bottom-bar">
     <button id="add-sheet" type="button" class="btn icon" title="Add sheet" aria-label="Add sheet">+</button>
+    <button id="import-csv" type="button" class="btn tool" title="Put the data of a CSV file in this workbook">Import CSV</button>
+    <input id="csv-input" class="visually-hidden" type="file" tabindex="-1" aria-label="CSV file"
+      accept=".csv,.tsv,.tab,.txt,text/csv,text/tab-separated-values,text/plain">
     <div id="sheet-tabs" role="tablist" aria-label="Sheets"></div>
+    <button id="palette-open" type="button" class="btn tool">Commands <kbd></kbd></button>
   </footer>
 </div>
 
@@ -123,7 +130,97 @@
   </div>
 </div>
 
-<div id="drop-overlay" hidden><div>Drop the .xlsx file to open it</div></div>
+<dialog id="palette" aria-label="Commands">
+  <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list"
+    aria-autocomplete="list" aria-label="Command" placeholder="Type a command" spellcheck="false" autocomplete="off">
+  <div id="palette-list" role="listbox" aria-label="Commands"></div>
+  <div id="palette-empty" hidden>No command fits this text.</div>
+</dialog>
+
+<dialog id="import-dialog" aria-labelledby="import-title">
+  <form id="import-form" method="dialog">
+    <h2 id="import-title">Import a CSV file</h2>
+    <p id="import-file" class="muted"></p>
+    <fieldset>
+      <legend>Put the data in</legend>
+      <label class="import-choice">
+        <input type="radio" name="import-dest" value="sheet" checked>
+        <span>A new sheet</span>
+      </label>
+      <label class="import-choice">
+        <input type="radio" name="import-dest" value="cell">
+        <span id="import-cell-label"></span>
+      </label>
+    </fieldset>
+    <label class="import-field">
+      <span>Separator</span>
+      <select id="import-delimiter">
+        <option value="">Automatic</option>
+        <option value="comma">Comma</option>
+        <option value="semicolon">Semicolon</option>
+        <option value="tab">Tab</option>
+        <option value="pipe">Vertical bar</option>
+      </select>
+    </label>
+    <div class="confirm-actions">
+      <button id="import-cancel" type="button" class="btn">Cancel</button>
+      <button id="import-ok" type="submit" class="btn primary" value="import">Import</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="format-dialog" aria-labelledby="format-title">
+  <form id="format-form" method="dialog">
+    <h2 id="format-title">Format cells</h2>
+    <div class="format-body">
+      <fieldset id="format-categories">
+        <legend>Category</legend>
+      </fieldset>
+      <div id="format-options">
+        <label class="format-field" data-for="number currency percent scientific">
+          <span>Decimal places</span>
+          <input id="format-decimals" type="number" min="0" max="10" step="1" inputmode="numeric">
+        </label>
+        <label class="format-field" data-for="currency">
+          <span>Symbol</span>
+          <select id="format-symbol"></select>
+        </label>
+        <label class="format-check" data-for="number">
+          <input id="format-separator" type="checkbox">
+          <span>Use a thousands separator (,)</span>
+        </label>
+        <label class="format-field" data-for="number currency">
+          <span>Negative numbers</span>
+          <select id="format-negative">
+            <option value="minus">-1,234.10</option>
+            <option value="parens">(1,234.10)</option>
+          </select>
+        </label>
+        <label class="format-field format-list" data-for="date time">
+          <span>Type</span>
+          <select id="format-type" size="7"></select>
+        </label>
+        <label class="format-field format-list" data-for="custom">
+          <span>Format code</span>
+          <input id="format-code" type="text" spellcheck="false" autocomplete="off" maxlength="255">
+        </label>
+        <p class="muted" data-for="general">General cells have no specific number format.</p>
+        <p class="muted" data-for="text">Text cells show their content as it is. A number that you type in a text cell stays text, for example 007.</p>
+        <p class="muted" data-for="custom">Use the format codes of Excel, for example 0.00 or yyyy-mm-dd.</p>
+      </div>
+    </div>
+    <div id="format-sample">
+      <span id="format-sample-label" class="muted">Sample</span>
+      <output id="format-sample-text" for="format-form"></output>
+    </div>
+    <div class="confirm-actions">
+      <button id="format-cancel" type="button" class="btn">Cancel</button>
+      <button id="format-ok" type="submit" class="btn primary" value="apply">Apply</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="drop-overlay" hidden><div>Drop an .xlsx file to open it, or a .csv file to import it</div></div>
 
 <div id="fn-popup" role="listbox" hidden></div>
 <div id="fn-hint" hidden></div>

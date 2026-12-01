@@ -5,9 +5,10 @@
 // call (one undo step). While the engine has no setStyle, the controls are
 // disabled and the keys are not used.
 
-import { S, el, mutate, on, registerKey, showStatus, isHexColor } from './core.js';
+import { S, el, mutate, on, registerKey, registerCommands, showStatus, isHexColor } from './core.js';
 import { cellAt, selRange } from './grid.js';
 import { toolButton, setPressed, engineHas } from './ui.js';
+import { openFormatCells, canFormatCells } from './formatcells.js';
 
 const PRESETS = [
   ['general', 'General'],
@@ -42,12 +43,12 @@ function activeStyle() {
   return (cell && cell.style) || {};
 }
 
-const canFormat = () => S.state === 'editor' && Boolean(S.sheet) && !S.edit && engineHas('setStyle');
+export const canFormat = () => S.state === 'editor' && Boolean(S.sheet) && !S.edit && engineHas('setStyle');
 
 // apply sends one patch for the selection. Full-row and full-column
 // selections go to the engine as they are; the engine limits them to the
-// used range and reports that with clamped.
-function apply(patch) {
+// used range and reports that with clamped. formatcells.js uses it too.
+export function apply(patch) {
   if (!canFormat()) return false;
   const R = selRange();
   const res = mutate('setStyle', S.sheet, { row1: R.r1, col1: R.c1, row2: R.r2, col2: R.c2 }, patch);
@@ -139,7 +140,18 @@ function build() {
   C.custom.disabled = true;
   C.custom.hidden = true;
   select.append(C.custom);
+  // The last option is a command: it opens the dialog with all formats.
+  const more = document.createElement('option');
+  more.value = 'more';
+  more.textContent = 'More formats…';
+  select.append(more);
   select.addEventListener('change', () => {
+    if (select.value === 'more') {
+      refresh(); // the control shows the format of the cell again
+      focusGrid();
+      openFormatCells();
+      return;
+    }
     if (select.value !== 'custom') apply({ numFmt: select.value });
     focusGrid();
   });
@@ -162,6 +174,37 @@ function build() {
     C.all.push(C.aligns[value]);
   }
   return true;
+}
+
+// More words that find the preset commands of the command panel.
+const PRESET_KEYWORDS = {
+  general: 'plain default reset number format',
+  number: 'decimal thousands number format',
+  currency: 'money dollar price number format',
+  percent: 'percentage % number format',
+  date: 'day number format',
+};
+
+// panelCommands gives the commands of the command panel: the dialog, then
+// one command for each control of the toolbar group.
+function panelCommands() {
+  const item = (id, title, run, more) => ({
+    id, title, group: 'Format', enabled: canFormat, run, ...more,
+  });
+  return [
+    item('format-cells', 'Format cells…', openFormatCells, {
+      keys: 'ctrl+1',
+      keywords: 'number format decimals currency symbol date time text scientific custom more',
+      enabled: canFormatCells,
+    }),
+    ...PRESETS.map(([value, label]) => item(
+      `format-as-${value}`, `Format as ${label.toLowerCase()}`, () => apply({ numFmt: value }), { keywords: PRESET_KEYWORDS[value] },
+    )),
+    ...TOGGLES.map(([field, label, text]) => item(`format-${field}`, label, () => toggle(field), { keys: `mod+${text}` })),
+    ...ALIGNS.map(([value, label]) => item(`format-align-${value}`, label, () => align(value))),
+    item('format-fill-clear', 'Remove fill color', () => apply({ fill: null }), { keywords: 'background highlight clear' }),
+    item('format-color-clear', 'Remove font color', () => apply({ color: null }), { keywords: 'text clear' }),
+  ];
 }
 
 // keyToggle is a grid key. It returns false while there is no setStyle, so
@@ -189,4 +232,5 @@ export function init() {
   registerKey('grid', { key: 'b', mod: true }, keyToggle('bold'));
   registerKey('grid', { key: 'i', mod: true }, keyToggle('italic'));
   registerKey('grid', { key: 'u', mod: true }, keyToggle('underline'));
+  registerCommands(panelCommands());
 }

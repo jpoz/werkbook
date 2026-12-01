@@ -110,6 +110,9 @@ type StylePatch struct {
 	// NumFmt is a preset name: "general", "number", "currency", "percent"
 	// or "date".
 	NumFmt *string `json:"numFmt"`
+	// NumFmtCode is a number format code, for example "0.000" or
+	// "yyyy-mm-dd". A patch has NumFmt or NumFmtCode, not the two.
+	NumFmtCode *string `json:"numFmtCode"`
 }
 
 func (p StylePatch) validate() error {
@@ -123,6 +126,14 @@ func (p StylePatch) validate() error {
 	if p.NumFmt != nil {
 		if _, ok := numFmtPresets[*p.NumFmt]; !ok {
 			return fmt.Errorf(`numFmt %q is not "general", "number", "currency", "percent" or "date"`, *p.NumFmt)
+		}
+	}
+	if p.NumFmtCode != nil {
+		if p.NumFmt != nil {
+			return errors.New("a patch cannot have numFmt and numFmtCode")
+		}
+		if _, _, err := checkFormatCode(*p.NumFmtCode); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -180,6 +191,10 @@ func (p StylePatch) apply(old *werkbook.Style) *werkbook.Style {
 	if p.NumFmt != nil {
 		preset := numFmtPresets[*p.NumFmt]
 		st.NumFmt, st.NumFmtID = preset.code, preset.id
+	}
+	if p.NumFmtCode != nil {
+		// validate accepted the code.
+		st.NumFmt, st.NumFmtID, _ = checkFormatCode(*p.NumFmtCode)
 	}
 
 	// Parts that hold nothing are not parts of the style.

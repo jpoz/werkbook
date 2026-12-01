@@ -5,7 +5,7 @@
 // and columns in the panes. While the engine has no setFreeze, the button is
 // disabled.
 
-import { el, S, showStatus, mutate, on } from './core.js';
+import { el, S, showStatus, mutate, on, registerCommands, editorIdle } from './core.js';
 import { reloadMeta } from './grid.js';
 import { toolButton, engineHas } from './ui.js';
 
@@ -54,6 +54,14 @@ function toggle() {
 }
 
 export function init() {
+  registerCommands(() => [{
+    id: 'freeze',
+    title: isFrozen() ? 'Unfreeze panes' : 'Freeze panes at the active cell',
+    group: 'Data',
+    keywords: 'freeze lock header rows columns',
+    enabled: () => editorIdle() && engineHas('setFreeze'),
+    run: toggle,
+  }]);
   if (!el.tbData) return;
   button = toolButton(el.tbData, {
     id: 'freeze-toggle',

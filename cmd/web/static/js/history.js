@@ -3,7 +3,9 @@
 // The history is in the bridge. This module shows its state (#undo, #redo,
 // #grid[data-history-depth]) and applies the result of undo() and redo().
 
-import { MAX_ROWS, MAX_COLS, el, S, clamp, showStatus, rawCall, mutate, on, emit, registerKey } from './core.js';
+import {
+  MAX_ROWS, MAX_COLS, el, S, clamp, showStatus, rawCall, mutate, on, emit, registerKey, registerCommands, editorIdle,
+} from './core.js';
 import { reloadMeta, setSelection } from './grid.js';
 import { showSheet } from './sheets.js';
 
@@ -117,5 +119,35 @@ export function init() {
   registerKey('grid', { key: 'z', mod: true }, undo);
   registerKey('grid', { key: 'y', mod: true }, redo);
   registerKey('grid', { key: 'z', mod: true, shift: true }, redo);
+  // The titles have the label of the step, as the buttons do ("Undo Fill").
+  registerCommands(() => {
+    const h = S.history;
+    const canUndo = Boolean(h && h.canUndo);
+    const canRedo = Boolean(h && h.canRedo);
+    return [
+      {
+        id: 'undo',
+        title: canUndo && h.undoLabel ? `Undo ${h.undoLabel}` : 'Undo',
+        group: 'Edit',
+        keys: 'mod+Z',
+        // The label of the step is not a name of this command: a query
+        // such as "sort" must find the sort commands first.
+        match: 'Undo',
+        keywords: 'revert back',
+        enabled: () => editorIdle() && canUndo,
+        run: undo,
+      },
+      {
+        id: 'redo',
+        title: canRedo && h.redoLabel ? `Redo ${h.redoLabel}` : 'Redo',
+        group: 'Edit',
+        keys: 'mod+shift+Z',
+        match: 'Redo',
+        keywords: 'again forward',
+        enabled: () => editorIdle() && canRedo,
+        run: redo,
+      },
+    ];
+  });
   update();
 }

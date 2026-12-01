@@ -93,6 +93,14 @@ func main() {
 		// Charts.
 		"setChart":    setChart,
 		"removeChart": removeChart,
+
+		// Number formats.
+		"cellFormat":    cellFormat,
+		"formatPreview": formatPreview,
+
+		// Import.
+		"importCSV":      importCSV,
+		"importCSVSheet": importCSVSheet,
 	}
 
 	obj := js.Global().Get("Object").New()
@@ -380,6 +388,55 @@ func paste(args []js.Value) (any, error) {
 	return session.Paste(sheet, dst, text, id)
 }
 
+// argImportOptions reads the optional ImportOptions argument at index i.
+func argImportOptions(args []js.Value, i int) (bridge.ImportOptions, error) {
+	var opts bridge.ImportOptions
+	if i >= len(args) || args[i].IsUndefined() || args[i].IsNull() {
+		return opts, nil
+	}
+	if js.Global().Get("Array").Call("isArray", args[i]).Bool() {
+		return opts, fmt.Errorf("argument %q must be an object", "opts")
+	}
+	err := argJSON(args, i, "opts", &opts)
+	return opts, err
+}
+
+func importCSV(args []js.Value) (any, error) {
+	sheet, err := argString(args, 0, "sheet")
+	if err != nil {
+		return nil, err
+	}
+	n, err := argInts(args, 1, "row", "col")
+	if err != nil {
+		return nil, err
+	}
+	text, err := argString(args, 3, "text")
+	if err != nil {
+		return nil, err
+	}
+	opts, err := argImportOptions(args, 4)
+	if err != nil {
+		return nil, err
+	}
+	return session.ImportCSV(sheet, n[0], n[1], text, opts)
+}
+
+func importCSVSheet(args []js.Value) (any, error) {
+	name, err := argString(args, 0, "name")
+	if err != nil {
+		return nil, err
+	}
+	text, err := argString(args, 1, "text")
+	if err != nil {
+		return nil, err
+	}
+	opts, err := argImportOptions(args, 2)
+	if err != nil {
+		return nil, err
+	}
+	return session.ImportCSVSheet(name, text, opts)
+}
+
 func functions(args []js.Value) (any, error) {
 	return map[string][]bridge.FunctionInfo{"functions": session.Functions()}, nil
 }
@@ -507,6 +564,38 @@ func setStyle(args []js.Value) (any, error) {
 		return nil, err
 	}
 	return session.SetStyle(sheet, rg, patch)
+}
+
+func cellFormat(args []js.Value) (any, error) {
+	sheet, err := argString(args, 0, "sheet")
+	if err != nil {
+		return nil, err
+	}
+	n, err := argInts(args, 1, "row", "col")
+	if err != nil {
+		return nil, err
+	}
+	return session.CellFormat(sheet, n[0], n[1])
+}
+
+func formatPreview(args []js.Value) (any, error) {
+	code, err := argString(args, 0, "code")
+	if err != nil {
+		return nil, err
+	}
+	// The cell is optional: with no sheet, the preview is of a sample value.
+	if len(args) < 2 || args[1].IsUndefined() || args[1].IsNull() {
+		return session.FormatPreview(code, nil)
+	}
+	sheet, err := argString(args, 1, "sheet")
+	if err != nil {
+		return nil, err
+	}
+	n, err := argInts(args, 2, "row", "col")
+	if err != nil {
+		return nil, err
+	}
+	return session.FormatPreview(code, &bridge.PreviewCell{Sheet: sheet, Row: n[0], Col: n[1]})
 }
 
 func setFreeze(args []js.Value) (any, error) {

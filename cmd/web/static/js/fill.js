@@ -4,7 +4,9 @@
 // (cmd/web/README.md, `fill`). This module finds the source range and the
 // destination range and shows the handle and the preview.
 
-import { HEADER_H, el, S, addrOf, showStatus, rawCall, api, mutate, on, registerKey } from './core.js';
+import {
+  HEADER_H, el, S, addrOf, showStatus, rawCall, api, mutate, on, registerKey, registerCommands, editorIdle,
+} from './core.js';
 import {
   rectOf, selRange, setSelection, pointToCell, registerGridMouseDown,
 } from './grid.js';
@@ -209,4 +211,8 @@ export function init() {
   // does not run while the grid has the focus.
   registerKey('grid', { key: 'd', mod: true }, fillDown);
   registerKey('grid', { key: 'r', mod: true }, fillRight);
+  registerCommands([
+    { id: 'fill-down', title: 'Fill down', group: 'Edit', keys: 'mod+D', keywords: 'copy repeat', enabled: editorIdle, run: fillDown },
+    { id: 'fill-right', title: 'Fill right', group: 'Edit', keys: 'mod+R', keywords: 'copy repeat', enabled: editorIdle, run: fillRight },
+  ]);
 }

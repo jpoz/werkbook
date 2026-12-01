@@ -25,6 +25,9 @@ import * as sort from './sort.js';
 import * as find from './find.js';
 import * as charts from './charts.js';
 import * as chartedit from './chartedit.js';
+import * as csvImport from './import.js';
+import * as formatcells from './formatcells.js';
+import * as palette from './palette.js';
 
 const modules = [
   // Base modules.
@@ -50,6 +53,9 @@ const modules = [
   ['find', find],
   ['charts', charts],
   ['chartedit', chartedit],
+  ['import', csvImport],
+  ['formatcells', formatcells],
+  ['palette', palette],
 ];
 
 for (const [name, mod] of modules) {

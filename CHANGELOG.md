@@ -84,6 +84,25 @@ Callers of these three methods can see a different result than before.
   (IndexedDB and `sessionStorage`), so a load of the page shows them again:
   a reload by the user, the reload of `make web-run`, or a new visit. The
   undo history is not kept. See "Local state" in `cmd/web/README.md`.
+  The editor imports a CSV file into the open workbook: the button "Import
+  CSV" next to the sheet tabs, or a drop of the file on the editor. The data
+  goes to a new sheet, or to the sheet on screen from the first cell of the
+  selection. One import is one undo step (`importCSVSheet`, `importCSV`).
+  The separator (comma, semicolon, tab or vertical bar) is found from the
+  text. See "Contract additions: import" in `cmd/web/README.md`.
+  The editor has a "Format cells" dialog for the number format of the
+  selection: number, currency, percent, scientific, date, time, text, or a
+  custom format code, with decimal places, the currency symbol and the form
+  of negative numbers. It opens from the context menu of the cells, from
+  Ctrl+1 and from "More formats…" of the toolbar, and shows the value of
+  the active cell with the format. `setStyle` takes a format code
+  (`numFmtCode`); `cellFormat` and `formatPreview` are new. A cell with the
+  Text format keeps a number that the user types as text. See "Contract
+  additions: number formats" in `cmd/web/README.md`.
+  Ctrl+K (Cmd+K on a Mac) opens a command panel with the commands of the
+  editor: file commands (import a CSV file, download), formats, sort,
+  freeze, rows and columns, and sheets. The user types a part of a command
+  name and runs it with Enter. See "Command panel" in `cmd/web/README.md`.
 - **Cell snapshots**: `Sheet.SnapshotCell` and `Sheet.RestoreCell` read and
   write the full stored state of one cell (value, formula, formula kind,
   style) through `CellSnapshot`. They are the base for undo and for copy

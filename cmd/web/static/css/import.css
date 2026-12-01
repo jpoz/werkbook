@@ -1,0 +1,73 @@
+/* Styles of js/import.js: the dialog of the CSV import. */
+
+#import-dialog {
+  width: min(420px, calc(100vw - 48px));
+  padding: 20px;
+  color: var(--text);
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+#import-dialog::backdrop { background: rgba(10, 15, 20, 0.4); }
+
+#import-title {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+#import-file {
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+}
+
+#import-dialog fieldset {
+  min-width: 0;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+}
+#import-dialog legend,
+.import-field > span {
+  padding: 0;
+  font-weight: 600;
+}
+#import-dialog legend { margin-bottom: 6px; }
+
+.import-choice {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  cursor: pointer;
+}
+.import-choice input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.import-choice span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.import-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+#import-delimiter {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  height: 28px;
+  padding: 0 6px;
+}
+
+/* The button is in the bottom bar, next to the button that adds a sheet. */
+#import-csv {
+  height: 26px;
+  font-size: 12px;
+}

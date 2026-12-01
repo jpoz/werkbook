@@ -81,8 +81,14 @@ func parseNumber(s string) (float64, bool) {
 // inputSnapshot returns the cell state that editor text gives when it is
 // written to a cell with the state base. The style of base is kept, so a
 // cleared cell keeps its style.
+//
+// A cell with the Text format keeps a number and a boolean as the text that
+// the user typed ("007" stays "007"). A formula is a formula there too.
 func inputSnapshot(base werkbook.CellSnapshot, input string) werkbook.CellSnapshot {
 	p := parseInput(input)
+	if (p.kind == inputBool || p.kind == inputNumber) && isTextFormat(base.Style()) {
+		p = parsedInput{kind: inputString, str: input}
+	}
 	switch p.kind {
 	case inputClear:
 		return base.WithFormula("")

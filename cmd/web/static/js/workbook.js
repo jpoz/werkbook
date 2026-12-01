@@ -3,11 +3,13 @@
 
 import {
   READY_TIMEOUT_MS, XLSX_MIME, el, screens, S, showStatus, clearStatus, rawCall, api, emit, confirmDialog,
+  registerCommands,
 } from './core.js';
 import { render, updateSelectionUI, updateBars } from './grid.js';
 import { showSheet, saveView } from './sheets.js';
 import { endEdit } from './edit.js';
 import * as persist from './persist.js';
+import { isTextFile, importFile } from './import.js';
 
 export function setState(state) {
   S.state = state;
@@ -236,10 +238,14 @@ function download() {
 
 // ------------------------------------------------- start screen and toolbar
 
+// A modal dialog (the import, "Format cells") is open: a file drop does
+// nothing until it closes.
+const modalOpen = () => Boolean(document.querySelector('dialog[open]'));
+
 const hasFiles = (e) => Boolean(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
 
 function setDropActive(active) {
-  const usable = active && (S.state === 'start' || S.state === 'editor');
+  const usable = active && (S.state === 'start' || S.state === 'editor') && !modalOpen();
   el.dropZone.classList.toggle('drag-over', usable && S.state === 'start');
   el.dropOverlay.hidden = !(usable && S.state === 'editor');
 }
@@ -260,13 +266,26 @@ export function init() {
     updateBars();
     el.grid.focus({ preventScroll: true });
   });
-  el.openAnother.addEventListener('click', () => {
-    // The workbook stays open until the user selects a different one.
+  // The workbook stays open until the user selects a different one.
+  const openAnother = () => {
     saveView();
     setState('start');
     el.openFile.focus();
-  });
+  };
+  el.openAnother.addEventListener('click', openAnother);
   el.download.addEventListener('click', download);
+  const inEditor = () => S.state === 'editor';
+  registerCommands([
+    {
+      id: 'download', title: 'Download workbook', group: 'File', keywords: 'save export xlsx file', enabled: inEditor, run: download,
+    },
+    {
+      id: 'new-workbook', title: 'New workbook', group: 'File', keywords: 'create blank empty file', enabled: inEditor, run: newWorkbook,
+    },
+    {
+      id: 'open-another', title: 'Open another file…', group: 'File', keywords: 'xlsx load workbook examples start', enabled: inEditor, run: openAnother,
+    },
+  ]);
   el.retryLoad.addEventListener('click', () => location.reload());
 
   document.addEventListener('dragenter', (e) => {
@@ -290,6 +309,10 @@ export function init() {
     e.preventDefault();
     S.dragDepth = 0;
     setDropActive(false);
-    openFile(e.dataTransfer.files && e.dataTransfer.files[0]);
+    if (modalOpen()) return;
+    const file = e.dataTransfer.files && e.dataTransfer.files[0];
+    // A text file is data for the workbook on screen, not a workbook.
+    if (file && isTextFile(file)) importFile(file);
+    else openFile(file);
   });
 }
