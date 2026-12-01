@@ -237,7 +237,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | ISREF | Returns TRUE when a value is a reference. | Information | 26 |
 | ISTEXT | Returns TRUE when a value is text. | Information | 25 |
 | KURT | Returns the kurtosis of a data set. | Statistical | 22 |
-| LAMBDA | Defines a reusable custom formula from parameters and an expression. | Logical | 14 |
+| LAMBDA | Defines a reusable custom formula from parameters and an expression. | Logical | 16 |
 | LARGE | Returns the k-th largest value in a data set. | Statistical | 31 |
 | LCM | Returns the least common multiple. | Math & Trig | 39 |
 | LEFT | Returns characters from the left side of a text value. | Text | 42 |
@@ -381,7 +381,7 @@ Werkbook supports **450** spreadsheet formula functions.
 | STEYX | Returns the standard error of predicted y values in regression. | Statistical | 41 |
 | SUBSTITUTE | Replaces matching text within a string. | Text | 69 |
 | SUBTOTAL | Returns a subtotal using a selected aggregate function. | Math & Trig | 76 |
-| SUM | Returns the sum of supplied numbers. | Statistical | 336 |
+| SUM | Returns the sum of supplied numbers. | Statistical | 337 |
 | SUMIF | Returns the sum of values that match one condition. | Statistical | 78 |
 | SUMIFS | Returns the sum of values that match all supplied conditions. | Statistical | 65 |
 | SUMPRODUCT | Returns the sum of pairwise products across arrays. | Statistical | 89 |
