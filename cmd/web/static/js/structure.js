@@ -4,7 +4,9 @@
 // tables (insertRows, deleteRows, insertCols, deleteCols). This module has
 // the header menu, the keys and the message about items that do not move.
 
-import { MAX_ROWS, MAX_COLS, S, showStatus, mutate, on, registerKey } from './core.js';
+import {
+  MAX_ROWS, MAX_COLS, S, showStatus, mutate, on, registerKey, registerCommands, editorIdle,
+} from './core.js';
 import {
   reloadMeta, selRange, isFullRows, isFullCols, setSelection, registerHeaderMenu,
 } from './grid.js';
@@ -120,8 +122,39 @@ function keyDelete() {
   return true;
 }
 
+// panelCommands gives the commands of the command panel. They use the rows
+// and the columns of the selection; the selection does not have to be full
+// rows or full columns, as it has to be for the keys.
+function panelCommands() {
+  const R = selRange();
+  const rows = { at: R.r1, count: R.r2 - R.r1 + 1 };
+  const cols = { at: R.c1, count: R.c2 - R.c1 + 1 };
+  // A selection of full columns has all rows of the sheet (and the reverse).
+  const rowsOk = editorIdle() && !isFullCols();
+  const colsOk = editorIdle() && !isFullRows();
+  const item = (id, title, fn, ok, span) => ({
+    id,
+    title,
+    group: 'Rows and columns',
+    keywords: id.startsWith('delete') ? 'remove' : 'add new',
+    enabled: () => ok && engineHas(fn),
+    run: () => COMMANDS[id](span),
+  });
+  const rn = rows.count;
+  const cn = cols.count;
+  return [
+    item('insert-rows-above', `Insert ${plural(rn, 'row')} above`, 'insertRows', rowsOk, rows),
+    item('insert-rows-below', `Insert ${plural(rn, 'row')} below`, 'insertRows', rowsOk, rows),
+    item('delete-rows', rn === 1 ? 'Delete row' : `Delete ${rn} rows`, 'deleteRows', rowsOk, rows),
+    item('insert-cols-left', `Insert ${plural(cn, 'column')} left`, 'insertCols', colsOk, cols),
+    item('insert-cols-right', `Insert ${plural(cn, 'column')} right`, 'insertCols', colsOk, cols),
+    item('delete-cols', cn === 1 ? 'Delete column' : `Delete ${cn} columns`, 'deleteCols', colsOk, cols),
+  ];
+}
+
 export function init() {
   registerHeaderMenu(onHeaderMenu);
+  registerCommands(panelCommands);
   on('workbook', () => warned.clear());
 
   // Ctrl+Shift+= gives the key "+" on most keyboard layouts and "=" on some.

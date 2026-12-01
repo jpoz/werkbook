@@ -1,0 +1,157 @@
+/* Styles of js/formatcells.js: the "Format cells" dialog. */
+
+#format-dialog {
+  width: min(520px, calc(100vw - 48px));
+  padding: 20px;
+  color: var(--text);
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+#format-dialog::backdrop { background: rgba(10, 15, 20, 0.4); }
+
+#format-title {
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* The categories at the left, the settings of the category at the right. */
+.format-body {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 20px;
+  min-height: 236px;
+}
+
+#format-categories {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+#format-categories legend,
+.format-field > span {
+  padding: 0;
+  font-weight: 600;
+}
+#format-categories legend { margin-bottom: 6px; }
+
+/* A category is a radio button that shows as a row of a list. */
+.format-category {
+  display: block;
+  cursor: pointer;
+}
+.format-category input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.format-category span {
+  display: block;
+  padding: 4px 10px;
+  border-radius: 5px;
+}
+.format-category:hover span { background: var(--accent-soft); }
+.format-category input:checked + span {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.format-category input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+#format-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+#format-options p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.format-field {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.format-field.format-list {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.format-check {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+}
+.format-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+#format-options input[type="number"],
+#format-options input[type="text"],
+#format-options select {
+  font: inherit;
+  color: var(--text);
+  background: var(--sheet-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 8px;
+  min-width: 0;
+}
+#format-options input[type="number"],
+#format-options input[type="text"],
+#format-options select:not([size]) { height: 28px; }
+#format-options input[type="number"] { width: 72px; }
+#format-options input[type="text"] {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+#format-options input:focus,
+#format-options select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+#format-type {
+  padding: 4px;
+}
+#format-type option {
+  padding: 3px 6px;
+  border-radius: 4px;
+}
+
+/* The value of the active cell with the format of the dialog. */
+#format-sample {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 16px 0 18px;
+  padding: 10px 12px;
+  background: var(--chrome-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+#format-sample-label { white-space: nowrap; }
+#format-sample-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+#format-sample[data-kind="error"] #format-sample-text { color: var(--error); }
+
+#format-ok:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@media (max-width: 520px) {
+  .format-body { grid-template-columns: minmax(0, 1fr); }
+}

@@ -1,6 +1,7 @@
 // Werkbook web editor: shared base of all modules.
 // Constants, DOM elements, state, helpers, the status area, the calls to the
-// WASM module, the confirm dialog, the event bus and the key registry.
+// WASM module, the confirm dialog, the event bus, the key registry and the
+// command registry.
 // The JavaScript API contract is in cmd/web/README.md. The module interface
 // is in cmd/web/PLAN.md, section 6.
 //
@@ -335,6 +336,52 @@ export function runKey(scope, e) {
   }
   return false;
 }
+
+// --------------------------------------------------------- command registry
+//
+// The command panel (palette.js, Ctrl+K) shows the commands of all modules.
+// A module registers its commands in init().
+
+const commandSources = [];
+
+// registerCommands adds commands to the command panel.
+// source: an array of commands, or a function that returns an array. The
+// panel calls a function each time it opens, so its commands can follow the
+// state: a title with the label of the undo step, one command for each sheet.
+// A command is:
+//   {
+//     id: string,              // unique
+//     title: string,
+//     group: string,           // 'File', 'Edit', 'Format', 'Data', 'Rows and columns', 'Sheets' or 'Go to'
+//     keys?: string,           // the key of the command, to show: 'mod+B', 'mod+shift+Z', 'ctrl+1', 'Delete'
+//     keywords?: string,       // more words that find the command
+//     match?: string,          // the text that a query is compared with, in the place of the title
+//     enabled?: () => boolean, // absent: the command is always available
+//     run: () => void,
+//   }
+// The panel closes and the grid has the focus when run is called.
+export function registerCommands(source) {
+  commandSources.push(source);
+}
+
+// listCommands is for palette.js only: the commands of all sources, in the
+// sequence of their registration.
+export function listCommands() {
+  const out = [];
+  for (const source of commandSources) {
+    try {
+      const list = typeof source === 'function' ? source() : source;
+      if (Array.isArray(list)) out.push(...list);
+    } catch (err) {
+      console.error('a command source failed', err);
+    }
+  }
+  return out;
+}
+
+// editorIdle: a workbook is on screen and no cell edit is open. It is the
+// usual condition of a command.
+export const editorIdle = () => S.state === 'editor' && Boolean(S.sheet) && !S.edit;
 
 // ----------------------------------------------------------- confirm dialog
 

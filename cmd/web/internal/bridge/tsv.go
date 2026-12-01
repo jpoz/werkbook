@@ -36,6 +36,14 @@ func writeTSV(rows [][]string) string {
 // closing quote goes to the end of the text. Empty text gives one empty
 // field.
 func parseTSV(text string) [][]string {
+	return parseDelimited(text, '\t', 0)
+}
+
+// parseDelimited decodes text whose fields have the separator sep between
+// them, with the rules of parseTSV. CSV text is the same format with a
+// different separator. With maxRows above 0, it stops after that number of
+// rows.
+func parseDelimited(text string, sep byte, maxRows int) [][]string {
 	var rows [][]string
 	var row []string
 	var field strings.Builder
@@ -51,6 +59,9 @@ func parseTSV(text string) [][]string {
 		row = nil
 	}
 	for i < n {
+		if maxRows > 0 && len(rows) >= maxRows {
+			return rows
+		}
 		// Start of a field.
 		if text[i] == '"' {
 			i++
@@ -69,20 +80,22 @@ func parseTSV(text string) [][]string {
 			}
 		}
 		// The rest of the field, to the next separator.
-		for i < n && text[i] != '\t' && text[i] != '\n' && text[i] != '\r' {
-			field.WriteByte(text[i])
+		start := i
+		for i < n && text[i] != sep && text[i] != '\n' && text[i] != '\r' {
 			i++
 		}
+		field.WriteString(text[start:i])
 		if i >= n {
 			endRow()
 			return rows
 		}
 		switch text[i] {
-		case '\t':
+		case sep:
 			endField()
 			i++
 			if i >= n {
-				// A tab at the end of the text is followed by an empty field.
+				// A separator at the end of the text is followed by an
+				// empty field.
 				endRow()
 				return rows
 			}

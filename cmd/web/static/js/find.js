@@ -4,7 +4,7 @@
 // and the replace are done by the engine (find, replace, replaceAll). While
 // the engine has no find, the button is disabled and Ctrl+F is not used.
 
-import { S, el, rawCall, mutate, on, registerKey, showStatus } from './core.js';
+import { S, el, rawCall, mutate, on, registerKey, registerCommands, showStatus } from './core.js';
 import { setSelection } from './grid.js';
 import { toolButton, engineHas } from './ui.js';
 
@@ -260,4 +260,7 @@ export function init() {
 
   // false while there is no find: the find of the browser then runs.
   registerKey('grid', { key: 'f', mod: true }, () => open());
+  registerCommands([{
+    id: 'find', title: 'Find and replace…', group: 'Edit', keys: 'mod+F', keywords: 'search', enabled: usable, run: open,
+  }]);
 }

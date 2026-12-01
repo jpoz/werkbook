@@ -3,7 +3,7 @@
 // internal clipboard, so that a paste in the editor keeps formulas and styles
 // (cmd/web/README.md, milestone 1).
 
-import { S, clamp, showStatus, api, mutate } from './core.js';
+import { S, clamp, showStatus, api, mutate, registerCommands, editorIdle } from './core.js';
 import { selRange, isSingleSelection, mergeAt, setSelection, gridHasFocus } from './grid.js';
 
 const toRange = (R) => ({ row1: R.r1, col1: R.c1, row2: R.r2, col2: R.c2 });
@@ -98,6 +98,16 @@ function pasteText(text, id) {
 }
 
 export function init() {
+  registerCommands([{
+    id: 'clear',
+    title: 'Clear contents',
+    group: 'Edit',
+    keys: 'Delete',
+    keywords: 'delete erase empty remove values',
+    enabled: editorIdle,
+    run: clearSelection,
+  }]);
+
   document.addEventListener('copy', (e) => {
     if (!gridHasFocus()) return;
     // The default copy would put the page selection on the clipboard.

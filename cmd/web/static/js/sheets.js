@@ -1,7 +1,9 @@
 // Sheets: show a sheet, read the sheet sizes again, and the sheet tabs
 // (switch, add, rename, delete).
 
-import { MIN_ROWS, MIN_COLS, el, S, clamp, showStatus, rawCall, mutate, emit, confirmDialog } from './core.js';
+import {
+  MIN_ROWS, MIN_COLS, el, S, clamp, showStatus, rawCall, mutate, emit, confirmDialog, registerCommands, editorIdle,
+} from './core.js';
 import { readMeta, layout, render, updateSelectionUI, updateBars, mergeAt, sheetInfo } from './grid.js';
 import { endEdit, formulaEditing, pointShowSheet } from './edit.js';
 
@@ -182,7 +184,33 @@ function startRename(tab) {
   input.select();
 }
 
+// panelCommands gives the commands of the command panel: the commands of the
+// sheet on screen, and one command for each other sheet.
+function panelCommands() {
+  const item = (id, title, keywords, run, enabled) => ({
+    id, title, group: 'Sheets', keywords, enabled: enabled || editorIdle, run,
+  });
+  const list = [
+    item('sheet-add', 'Add sheet', 'new insert tab', addSheet),
+    item('sheet-rename', `Rename sheet "${S.sheet}"`, 'name tab', () => {
+      const tab = el.tabs.querySelector('[aria-selected="true"]');
+      if (tab) startRename(tab);
+    }),
+    item('sheet-delete', `Delete sheet "${S.sheet}"`, 'remove tab', () => deleteSheet(S.sheet),
+      () => editorIdle() && S.sheets.length > 1),
+  ];
+  for (const s of S.sheets) {
+    if (s.name === S.sheet) continue;
+    list.push(item(`sheet-show:${s.name}`, `Go to sheet "${s.name}"`, 'switch show open tab', () => {
+      showSheet(s.name);
+      el.grid.focus({ preventScroll: true });
+    }));
+  }
+  return list;
+}
+
 export function init() {
+  registerCommands(panelCommands);
   el.tabs.addEventListener('mousedown', (e) => {
     // During a formula edit the focus stays in the editor, so the edit does
     // not commit and the user can point at cells on a different sheet.
