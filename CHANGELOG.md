@@ -58,13 +58,22 @@ Callers of these three methods can see a different result than before.
   `Sheet.ChartData` gives the data of the series of a chart from the current
   cell values (or from the cache of the file, for a reference that has no
   cells in the workbook). Limits of this stage: the charts of an opened file
-  stay passthrough parts, so they are written back unchanged and do not
-  follow structural edits and sheet renames, and `AddChart` returns
+  are written back unchanged unless `SetChart` or `RemoveChart` changes them
+  (see below), they do not follow structural edits and sheet renames, and
+  `AddChart` returns
   `ErrSheetHasDrawing` for a sheet of an opened file that has a drawing part
   (charts, images or shapes).
 - **Web editor**: the editor shows the charts of a sheet (column, bar, line,
-  pie and scatter) and draws them again after each edit. See "Contract
-  additions: charts" in `cmd/web/README.md`.
+  pie and scatter) and draws them again after each edit. A click on a chart
+  selects it and opens a panel with its settings: type, title, axis titles,
+  legend, position, size, and the name, the categories and the values of
+  each series. Each change is one undo step (`setChart`). Delete, or the
+  button of the panel, removes the chart (`removeChart`). The mouse moves
+  the selected chart and changes its size with the eight handles of its
+  border: the top left corner goes to the nearest cell corner, and one drag
+  is one undo step. For a chart of an opened file the type and the number
+  of series cannot change. See "Contract additions: charts" in
+  `cmd/web/README.md`.
   The start screen has six example workbooks that open with one click
   (`examples`, `openExample`). `make web-run` now builds `werkbook.wasm`
   again when a Go file changes and reloads the open pages when a static
@@ -117,6 +126,46 @@ Callers of these three methods can see a different result than before.
     and a pie chart has no axis titles, before a save as after an open.
   - `testdata/charts` has workbooks with charts from other applications
     (LibreOffice at this time); see its `README.md`.
+- **Chart edits: `Sheet.SetChart` and `Sheet.RemoveChart`.**
+  - `SetChart(index, c)` changes the chart at `index` in `Charts()`. For a
+    chart that `AddChart` made, `c` is checked as for `AddChart` and replaces
+    the chart. For a chart of an opened file, only the settings that differ
+    from `Charts()[index]` are written into its chart part (title, axis
+    titles, legend, series names and references); all other content of the
+    part stays byte for byte. The cached values of a series whose references
+    change are read again from the cells. A change of the type or the
+    number of series of a chart of a file returns `ErrChartSettingFixed`. An
+    error leaves the chart as it was.
+  - A change of `Anchor`, `Width` or `Height` of a chart of an opened file
+    is written to the anchor of the chart in the drawing part of the sheet
+    (`ooxml.SetSheetChartAnchor`); the other bytes of the drawing stay. The
+    anchor keeps its kind: a two-cell anchor gets a second corner for the
+    size in pixels, from the sizes of the columns and rows of the sheet. A
+    new `Anchor` puts the top left corner at the corner of the cell. The
+    change returns `ErrChartDrawingShared` when another sheet has the same
+    drawing part, and `ErrChartSettingFixed` for an absolute anchor.
+  - A chart of an opened file with a two-cell anchor now has the size of
+    its cells at each read of `Charts()`: a `SetColumnWidth` or a
+    `SetRowHeight` below the chart changes its `Width` or `Height`. Before,
+    the chart kept the size of its first read.
+  - `RemoveChart(index)` removes a chart. For a chart of an opened file, the
+    anchor goes from the drawing part, and the chart part with its style and
+    colour parts goes from the file when nothing else refers to it. Other
+    drawings of the sheet stay. It returns `ErrChartDrawingShared` when
+    another sheet has the same drawing part (a `CopySheet` in the same
+    workbook).
+  - Both return a `*ChartUndo`. `ChartUndo.Undo` restores the chart from
+    before the edit; for a chart of an opened file it restores the tree of
+    the chart part and the parts that a removal or a change of the anchor
+    changed, so the file has its old bytes again. As a `StructuralUndo`, it returns an error, and changes
+    nothing, when the workbook changed after the edit.
+  - `Sheet.ChartFromFile(index)` reports whether a chart is a chart of an
+    opened file, which has settings that `SetChart` cannot change.
+  - A sheet that shows the same chart part as another sheet (a `CopySheet`
+    in the same workbook) now has a `SetChart` of that sheet in its
+    `Charts()` at once.
+  - `ooxml.RemoveSheetChart` does the removal on the opaque entries, and
+    `ooxml.SheetChartRef.DrawingPath` gives the drawing part of a chart.
 
 ### Web editor
 
