@@ -1,10 +1,17 @@
 package bridge
 
 import (
+	"fmt"
 	"math"
+	"reflect"
 
 	"github.com/jpoz/werkbook"
 	"github.com/jpoz/werkbook/formula"
+)
+
+const (
+	labelEditChart   = "Edit chart"
+	labelRemoveChart = "Remove chart"
 )
 
 // maxChartPoints limits the points of one chart series that Charts returns.
@@ -18,7 +25,13 @@ type Chart struct {
 	// Type is "column", "bar", "line", "pie" or "scatter". A file can have
 	// a chart of another kind (for example "area"); the UI shows a
 	// placeholder for it.
-	Type       string `json:"type"`
+	Type string `json:"type"`
+	// Index is the position of the chart in the list of the sheet. SetChart
+	// and RemoveChart take it.
+	Index int `json:"index"`
+	// Fixed is true for a chart of an opened file: SetChart cannot change
+	// its type, its anchor, its size and the number of its series.
+	Fixed      bool   `json:"fixed"`
 	Title      string `json:"title"`
 	XAxisTitle string `json:"xAxisTitle"`
 	YAxisTitle string `json:"yAxisTitle"`
@@ -35,7 +48,15 @@ type Chart struct {
 // the longest of the categories and the values, with a limit of 5,000
 // points.
 type ChartSeries struct {
+	// Name is the name that the chart shows: the literal name, or the text
+	// of the cell of NameRef.
 	Name string `json:"name"`
+	// NameRef, CategoriesRef and ValuesRef are the references of the
+	// series, with the sheet name and in absolute form ("" = none). For a
+	// chart of an opened file they are the text of the file.
+	NameRef       string `json:"nameRef"`
+	CategoriesRef string `json:"categoriesRef"`
+	ValuesRef     string `json:"valuesRef"`
 	// Categories is the display text of the category of each point ("" for
 	// a point with no category).
 	Categories []string `json:"categories"`
@@ -63,12 +84,11 @@ func (s *Session) Charts(sheet string) ([]Chart, error) {
 		if err != nil {
 			return nil, err
 		}
-		col, row, err := werkbook.CellNameToCoordinates(c.Anchor)
-		if err != nil {
-			col, row = 1, 1
-		}
+		col, row := chartAnchorCell(c.Anchor)
 		chart := Chart{
 			Type:       string(c.Type),
+			Index:      i,
+			Fixed:      sh.ChartFromFile(i),
 			Title:      c.Title,
 			XAxisTitle: c.XAxisTitle,
 			YAxisTitle: c.YAxisTitle,
@@ -79,12 +99,215 @@ func (s *Session) Charts(sheet string) ([]Chart, error) {
 			Height:     c.Height,
 			Series:     []ChartSeries{},
 		}
-		for _, d := range data {
-			chart.Series = append(chart.Series, chartSeries(d, fmtr))
+		for j, d := range data {
+			ser := chartSeries(d, fmtr)
+			if j < len(c.Series) {
+				ser.NameRef = c.Series[j].NameRef
+				ser.CategoriesRef = c.Series[j].Categories
+				ser.ValuesRef = c.Series[j].Values
+			}
+			chart.Series = append(chart.Series, ser)
 		}
 		out = append(out, chart)
 	}
 	return out, nil
+}
+
+// chartAnchorCell returns the column and the row of the anchor of a chart,
+// and the cell A1 for an anchor that is not a cell.
+func chartAnchorCell(anchor string) (col, row int) {
+	col, row, err := werkbook.CellNameToCoordinates(anchor)
+	if err != nil {
+		return 1, 1
+	}
+	return col, row
+}
+
+// ChartSpec is the settings of a chart for SetChart. The fields have the
+// names and the meaning of the fields of Chart.
+type ChartSpec struct {
+	Type       string            `json:"type"`
+	Title      string            `json:"title"`
+	XAxisTitle string            `json:"xAxisTitle"`
+	YAxisTitle string            `json:"yAxisTitle"`
+	Legend     string            `json:"legend"`
+	Row        int               `json:"row"`
+	Col        int               `json:"col"`
+	Width      int               `json:"width"`
+	Height     int               `json:"height"`
+	Series     []ChartSeriesSpec `json:"series"`
+}
+
+// ChartSeriesSpec is the settings of one series for SetChart. Name is the
+// literal name; it is not used when NameRef is set.
+type ChartSeriesSpec struct {
+	Name          string `json:"name"`
+	NameRef       string `json:"nameRef"`
+	CategoriesRef string `json:"categoriesRef"`
+	ValuesRef     string `json:"valuesRef"`
+}
+
+// ChartResult is the result of SetChart and RemoveChart.
+type ChartResult struct {
+	History HistoryState `json:"history"`
+}
+
+// chartChange is one SetChart or RemoveChart of the library. The library
+// gives the data to reverse it (werkbook.ChartUndo), which is valid only in
+// strict last-in, first-out order, as the data of a structureChange.
+type chartChange struct {
+	sheet  string
+	index  int
+	remove bool
+	chart  werkbook.Chart // the new settings of a chart that is not removed
+	undo   *werkbook.ChartUndo
+}
+
+func (c *chartChange) cost() int { return 1 }
+
+// A chart reads the cells: its settings cannot change a formula result.
+func (c *chartChange) recalc() bool { return false }
+
+func (c *chartChange) run(s *Session) error {
+	sh := s.file.Sheet(c.sheet)
+	if sh == nil {
+		return fmt.Errorf("sheet %q not found", c.sheet)
+	}
+	var (
+		u   *werkbook.ChartUndo
+		err error
+	)
+	if c.remove {
+		u, err = sh.RemoveChart(c.index)
+	} else {
+		u, err = sh.SetChart(c.index, c.chart)
+	}
+	if err != nil {
+		return err
+	}
+	c.undo = u
+	return nil
+}
+
+func (c *chartChange) apply(s *Session, redo bool) error {
+	if redo {
+		return c.run(s)
+	}
+	if c.undo == nil {
+		return fmt.Errorf("internal error: no undo data for the chart of sheet %q", c.sheet)
+	}
+	err := c.undo.Undo()
+	c.undo = nil
+	return err
+}
+
+// chartFromSpec returns the library chart for spec. cur is the chart that
+// spec replaces.
+func chartFromSpec(spec ChartSpec, cur werkbook.Chart) (werkbook.Chart, error) {
+	out := werkbook.Chart{
+		Type:       werkbook.ChartType(spec.Type),
+		Title:      spec.Title,
+		Anchor:     cur.Anchor,
+		Width:      spec.Width,
+		Height:     spec.Height,
+		XAxisTitle: spec.XAxisTitle,
+		YAxisTitle: spec.YAxisTitle,
+	}
+	switch spec.Legend {
+	case "right":
+		out.Legend = werkbook.ChartLegendRight
+	case "left", "top", "bottom", "none":
+		out.Legend = werkbook.ChartLegend(spec.Legend)
+	default:
+		return out, fmt.Errorf("unknown legend position %q", spec.Legend)
+	}
+	// The anchor of the chart stays as text when the cell is the same: a
+	// chart of a file can have an anchor that Charts reports as A1.
+	if col, row := chartAnchorCell(cur.Anchor); spec.Col != col || spec.Row != row {
+		anchor, err := werkbook.CoordinatesToCellName(spec.Col, spec.Row)
+		if err != nil {
+			return out, fmt.Errorf("chart anchor: %w", err)
+		}
+		out.Anchor = anchor
+	}
+	if len(spec.Series) == 0 {
+		return out, fmt.Errorf("a chart needs one or more series")
+	}
+	for _, ss := range spec.Series {
+		ser := werkbook.ChartSeries{NameRef: ss.NameRef, Categories: ss.CategoriesRef, Values: ss.ValuesRef}
+		if ss.NameRef == "" {
+			ser.Name = ss.Name
+		}
+		out.Series = append(out.Series, ser)
+	}
+	return out, nil
+}
+
+// chartAt returns the sheet and the chart at index of its charts.
+func (s *Session) chartAt(sheet string, index int) (*werkbook.Sheet, werkbook.Chart, error) {
+	sh, err := s.sheet(sheet)
+	if err != nil {
+		return nil, werkbook.Chart{}, err
+	}
+	charts := sh.Charts()
+	if index < 0 || index >= len(charts) {
+		return nil, werkbook.Chart{}, fmt.Errorf("chart index %d out of range [0, %d)", index, len(charts))
+	}
+	return sh, charts[index], nil
+}
+
+// SetChart gives the chart at index of the charts of a sheet the settings
+// of spec, as one undo step. A spec with the settings that the chart has
+// makes no step. For a chart of an opened file (Chart.Fixed), a change of
+// the type, the anchor, the size or the number of series fails.
+func (s *Session) SetChart(sheet string, index int, spec ChartSpec) (ChartResult, error) {
+	sh, cur, err := s.chartAt(sheet, index)
+	if err != nil {
+		return ChartResult{}, err
+	}
+	want, err := chartFromSpec(spec, cur)
+	if err != nil {
+		return ChartResult{}, err
+	}
+	change := &chartChange{sheet: sheet, index: index, chart: want}
+	err = s.mutate(labelEditChart, func(rec *recorder) error {
+		rec.setSheet(sheet)
+		if err := change.run(s); err != nil {
+			return err
+		}
+		if reflect.DeepEqual(sh.Charts()[index], cur) {
+			// The library normalized the settings to the settings that the
+			// chart had. Its undo gives the workbook its old mark back.
+			return change.apply(s, false)
+		}
+		rec.other = append(rec.other, change)
+		return nil
+	})
+	if err != nil {
+		return ChartResult{}, err
+	}
+	return ChartResult{History: s.historyOfLastMutation()}, nil
+}
+
+// RemoveChart removes the chart at index of the charts of a sheet, as one
+// undo step.
+func (s *Session) RemoveChart(sheet string, index int) (ChartResult, error) {
+	if _, _, err := s.chartAt(sheet, index); err != nil {
+		return ChartResult{}, err
+	}
+	change := &chartChange{sheet: sheet, index: index, remove: true}
+	err := s.mutate(labelRemoveChart, func(rec *recorder) error {
+		rec.setSheet(sheet)
+		if err := change.run(s); err != nil {
+			return err
+		}
+		rec.other = append(rec.other, change)
+		return nil
+	})
+	if err != nil {
+		return ChartResult{}, err
+	}
+	return ChartResult{History: s.historyOfLastMutation()}, nil
 }
 
 func chartLegendName(l werkbook.ChartLegend) string {

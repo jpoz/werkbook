@@ -45,8 +45,9 @@
   stroke: var(--panel-bg);
   stroke-width: 1;
 }
-/* The marks take the mouse for their tooltips; the rest of a chart does
-   not, so a click on a chart selects the cell below it. */
+/* The marks take the mouse for their tooltips. The rest of a chart takes it
+   only when the engine can change charts (chartedit.css); else a click on a
+   chart selects the cell below it. */
 .chart rect,
 .chart circle,
 .chart path {

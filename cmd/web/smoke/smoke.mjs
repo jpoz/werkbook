@@ -650,6 +650,113 @@ function checksM3Style(wb) {
 // Milestone 4: freeze, sort, find.
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Chart edits.
+// ---------------------------------------------------------------------------
+
+// chartSpec returns the setChart argument that gives a chart the settings
+// that it has.
+function chartSpec(c) {
+  return {
+    type: c.type, title: c.title, xAxisTitle: c.xAxisTitle, yAxisTitle: c.yAxisTitle, legend: c.legend,
+    row: c.row, col: c.col, width: c.width, height: c.height,
+    series: c.series.map((s) => ({
+      name: s.nameRef ? "" : s.name, nameRef: s.nameRef, categoriesRef: s.categoriesRef, valuesRef: s.valuesRef,
+    })),
+  };
+}
+
+function checksCharts(wb) {
+  check("charts have an index, the fixed mark and the references of the series", () => {
+    ok(wb.openExample("charts"));
+    const charts = ok(wb.charts("Charts")).charts;
+    assert.deepEqual(charts.map((c) => c.index), [0, 1, 2, 3, 4]);
+    assert.equal(charts[0].fixed, false);
+    const s = charts[0].series[0];
+    assert.deepEqual([s.name, s.nameRef, s.categoriesRef, s.valuesRef],
+      ["Sales", "Charts!$B$1", "Charts!$A$2:$A$7", "Charts!$B$2:$B$7"]);
+  });
+
+  check("setChart changes a chart of the library as one undo step", () => {
+    const before = ok(wb.charts("Charts")).charts;
+    const same = ok(wb.setChart("Charts", 0, chartSpec(before[0])));
+    assertHistory(same.history);
+    assert.equal(same.history.canUndo, false, "a setChart with no change made a step");
+
+    const spec = chartSpec(before[0]);
+    Object.assign(spec, { type: "line", title: "Edited", legend: "bottom", row: 3, col: 7, width: 320, height: 200 });
+    spec.series = [{ name: "Only", nameRef: "", categoriesRef: "A2:A7", valuesRef: "C2:C7" }];
+    const r = ok(wb.setChart("Charts", 0, spec));
+    assertHistory(r.history);
+    assert.equal(r.history.undoLabel, "Edit chart");
+    const c = ok(wb.charts("Charts")).charts[0];
+    assert.deepEqual([c.type, c.title, c.legend, c.row, c.col, c.width, c.height], ["line", "Edited", "bottom", 3, 7, 320, 200]);
+    assert.equal(c.series.length, 1);
+    assert.deepEqual([c.series[0].name, c.series[0].valuesRef, c.series[0].values[0]], ["Only", "Charts!$C$2:$C$7", 4]);
+
+    const u = ok(wb.undo());
+    assert.deepEqual([u.label, u.sheet, u.select], ["Edit chart", "Charts", null]);
+    assert.deepEqual(ok(wb.charts("Charts")).charts, before);
+    ok(wb.redo());
+    assert.equal(ok(wb.charts("Charts")).charts[0].title, "Edited");
+    ok(wb.undo());
+  });
+
+  check("setChart errors do not change the chart or the history", () => {
+    const before = ok(wb.charts("Charts")).charts;
+    const spec = chartSpec(before[0]);
+    fails(wb.setChart("Charts", 9, spec), /out of range/);
+    fails(wb.setChart("Nope", 0, spec), /not found/);
+    fails(wb.setChart("Charts", 0, { ...spec, legend: "middle" }), /legend/);
+    fails(wb.setChart("Charts", 0, { ...spec, series: [] }), /series/);
+    fails(wb.setChart("Charts", 0, { ...spec, index: 0 }), /unknown field/);
+    fails(wb.setChart("Charts", 0, "column"), /must be an object/);
+    fails(wb.setChart("Charts", 0), /chart/);
+    fails(wb.setChart("Charts", 0, { ...spec, series: [{ ...spec.series[0], valuesRef: "B2:C7" }] }));
+    assert.deepEqual(ok(wb.charts("Charts")).charts, before);
+    assert.equal(ok(wb.history()).history.canUndo, false);
+  });
+
+  check("removeChart removes a chart; undo puts it back", () => {
+    const before = ok(wb.charts("Charts")).charts;
+    const r = ok(wb.removeChart("Charts", 1));
+    assertHistory(r.history);
+    assert.equal(r.history.undoLabel, "Remove chart");
+    const after = ok(wb.charts("Charts")).charts;
+    assert.deepEqual(after.map((c) => [c.index, c.title]), [[0, "Column"], [1, "Line"], [2, "Pie"], [3, "Scatter"]]);
+    fails(wb.removeChart("Charts", 4), /out of range/);
+    fails(wb.removeChart("Nope", 0), /not found/);
+    ok(wb.undo());
+    assert.deepEqual(ok(wb.charts("Charts")).charts, before);
+  });
+
+  check("a chart of an opened file: the fixed settings fail, the other settings change and are saved", () => {
+    ok(wb.openExample("charts"));
+    ok(wb.open(ok(wb.save()).data));
+    const before = ok(wb.charts("Charts")).charts;
+    assert.equal(before[0].fixed, true);
+    const spec = chartSpec(before[0]);
+    fails(wb.setChart("Charts", 0, { ...spec, type: "line" }), /cannot change/);
+    fails(wb.setChart("Charts", 0, { ...spec, col: spec.col + 1 }), /cannot change/);
+    fails(wb.setChart("Charts", 0, { ...spec, height: spec.height + 1 }), /cannot change/);
+    fails(wb.setChart("Charts", 0, { ...spec, series: spec.series.slice(0, 1) }), /cannot change/);
+    assert.equal(ok(wb.history()).history.canUndo, false);
+
+    spec.title = "Edited in the file";
+    spec.legend = "none";
+    spec.series[1] = { ...spec.series[1], name: "Costs", nameRef: "" };
+    ok(wb.setChart("Charts", 0, spec));
+    ok(wb.removeChart("Charts", 4));
+    const edited = ok(wb.charts("Charts")).charts;
+    ok(wb.open(ok(wb.save()).data));
+    const saved = ok(wb.charts("Charts")).charts;
+    assert.equal(saved.length, 4);
+    assert.deepEqual([saved[0].title, saved[0].legend, saved[0].series[1].name, saved[0].series[1].nameRef],
+      ["Edited in the file", "none", "Costs", ""]);
+    assert.deepEqual(saved, edited);
+  });
+}
+
 function checksM4(wb) {
   const col = (c, r1, r2) => {
     const cells = ok(wb.getRange("Sheet1", r1, c, r2, c)).cells;
@@ -825,6 +932,8 @@ function run() {
   else console.log("skip M3 format (setStyle is not in the module)");
   if (typeof wb.setFreeze === "function") checksM4(wb);
   else console.log("skip M4 (setFreeze is not in the module)");
+  if (typeof wb.setChart === "function") checksCharts(wb);
+  else console.log("skip chart edits (setChart is not in the module)");
   if (typeof wb.formulaContext === "function") timingFormulaContext(wb);
   timing(wb);
   console.log(`ALL OK (${count} checks)`);

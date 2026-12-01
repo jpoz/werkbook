@@ -67,6 +67,7 @@ the tables of this section show the final form.
 | --- | --- | --- |
 | Workbook | `version`, `newWorkbook`, `open`, `openExample`, `examples`, `save`, `sheets`, `addSheet`, `renameSheet`, `deleteSheet` | This section, "Examples" |
 | Read | `getRange`, `sheetMeta`, `charts` | This section, "Charts" |
+| Charts | `setChart`, `removeChart` | "Charts" |
 | Edit cells | `setCell`, `setCells`, `clearRange`, `fill`, `copy`, `paste` | This section, milestone 1 |
 | History | `history`, `undo`, `redo` | Milestone 1 |
 | Formula editor | `functions`, `formulaContext`, `cycleRef` | Milestone 2 |
@@ -713,13 +714,18 @@ type FindOptions = {
 
 ## Contract additions: charts
 
-The editor shows the charts of a sheet. It does not make or change charts.
+The editor shows the charts of a sheet, changes their settings and removes
+them. It does not make new charts.
 
 ```ts
 type Chart = {
   // "column" | "bar" | "line" | "pie" | "scatter". A file can have a chart of
   // another kind (for example "area"); the UI shows a box with a note for it.
   type: string;
+  index: number;       // position in the list of the sheet, 0-based; for setChart and removeChart
+  // true for a chart of an opened file: setChart cannot change its type, its
+  // anchor, its size and the number of its series.
+  fixed: boolean;
   title: string;       // "" = no title; "\n" between the lines of a title
   xAxisTitle: string;  // category axis (X axis of a scatter chart; vertical axis of a bar chart)
   yAxisTitle: string;  // value axis
@@ -734,16 +740,47 @@ type Chart = {
 // The three lists of a series have the same length: the longest of the
 // categories and the values, with a limit of 5,000 points.
 type ChartSeries = {
-  name: string;
+  name: string;                // the name that shows: the literal name, or the text of the cell of nameRef
+  // The references of the series, with the sheet name and in absolute form
+  // ("Data!$B$2:$B$7"); "" = none. For a chart of an opened file they are
+  // the text of the file.
+  nameRef: string;
+  categoriesRef: string;
+  valuesRef: string;
   categories: string[];        // display text; "" for a point with no category
   x: (number | null)[];        // the category as a number (scatter charts); null = not a number
   values: (number | null)[];   // null = the cell has no number
+};
+
+// The settings of a chart for setChart. The fields have the meaning of the
+// fields of Chart with the same name. All fields are necessary: setChart
+// replaces the settings, it does not merge them.
+type ChartSpec = {
+  type: string;
+  title: string;
+  xAxisTitle: string;
+  yAxisTitle: string;
+  legend: "right" | "left" | "top" | "bottom" | "none";
+  row: number;
+  col: number;
+  width: number;       // 0 = the default size (480 x 288)
+  height: number;
+  series: ChartSeriesSpec[];   // one or more; one for a pie chart
+};
+
+type ChartSeriesSpec = {
+  name: string;           // literal name; not used when nameRef is not ""
+  nameRef: string;        // reference to one cell, or ""
+  categoriesRef: string;  // reference to one row or one column of cells, or ""
+  valuesRef: string;      // reference to one row or one column of cells
 };
 ```
 
 | Function | Result fields |
 | --- | --- |
 | `charts(sheet)` | `charts: Chart[]` (`[]` for a sheet with no chart) |
+| `setChart(sheet, index, chart: ChartSpec)` | `history: HistoryState` |
+| `removeChart(sheet, index)` | `history: HistoryState` |
 
 - The data is the current data of the cells, so a chart follows each write,
   undo and redo. The UI reads `charts()` after each successful mutation and
@@ -751,10 +788,35 @@ type ChartSeries = {
 - A series whose reference is not one row or one column of cells of the
   workbook (a multi-level category range, a defined name, another workbook)
   gives the values that the file has cached.
-- The charts of an opened file are a read for display. The file keeps its
-  chart parts unchanged. The UI does not use the colours and the number
-  formats of a chart part, and it puts a chart at its anchor cell with no
-  offset in the cell.
+- The UI does not use the colours and the number formats of a chart part of
+  an opened file, and it puts a chart at its anchor cell with no offset in
+  the cell.
+- `setChart` gives a chart the settings of `chart` as one undo step with the
+  label `Edit chart`. The usual use is a read, a change and a write: the UI
+  makes the `ChartSpec` from the `Chart` of `charts()` and changes the
+  fields that the user changed.
+  - A reference with no sheet name refers to the sheet of the chart
+    (`"B2:B7"`). `charts()` returns it with the sheet name and in absolute
+    form.
+  - A call with the settings that the chart has makes no undo step.
+  - For a chart of an opened file (`fixed`), only the settings that differ
+    are written into the chart part of the file; all other content of the
+    part (colours, number formats, data labels) stays as it is. A change of
+    `type`, `row`, `col`, `width`, `height` or the number of series fails
+    (`setting cannot change for a chart of an opened file`).
+  - An object with a field that is not in `ChartSpec` fails (for example a
+    `Chart` with its `index`).
+  - A call that fails changes no chart and makes no undo step.
+- `removeChart` removes a chart as one undo step with the label
+  `Remove chart`. The charts after it get a lower `index`. For a chart of an
+  opened file, the other drawings of the sheet stay; the call fails when
+  another sheet shows the same drawing part (a copy of the sheet in the same
+  workbook).
+- An undo of a chart step gives the file the chart part that it had: a file
+  that is saved after an edit and its undo has the bytes of the chart parts
+  from before the edit. `undo()` and `redo()` of a chart step return
+  `select: null`.
+- A chart edit does not start a recalculation.
 - The size of a chart with a two-cell anchor is the size of its cells with
   the default font of Excel (64 x 20 pixels for a cell with no custom size).
 - Charts of an opened file do not move with rows and columns, as the other

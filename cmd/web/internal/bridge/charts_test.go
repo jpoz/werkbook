@@ -3,6 +3,7 @@ package bridge
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/jpoz/werkbook"
@@ -56,8 +57,9 @@ func TestChartsOfOpenedFile(t *testing.T) {
 	})
 	// The text cell and the empty cell have no number; the values are one
 	// point longer than the categories.
-	want := `[{"type":"column","title":"Sales","xAxisTitle":"Month","yAxisTitle":"USD","legend":"bottom","row":3,"col":4,"width":300,"height":200,` +
-		`"series":[{"name":"Sales","categories":["Jan","Feb","Mar",""],"x":[null,null,null,null],"values":[10,null,30,null]}]}]`
+	want := `[{"type":"column","index":0,"fixed":true,"title":"Sales","xAxisTitle":"Month","yAxisTitle":"USD","legend":"bottom","row":3,"col":4,"width":300,"height":200,` +
+		`"series":[{"name":"Sales","nameRef":"Sheet1!$B$1","categoriesRef":"Sheet1!$A$2:$A$4","valuesRef":"Sheet1!$B$2:$B$5",` +
+		`"categories":["Jan","Feb","Mar",""],"x":[null,null,null,null],"values":[10,null,30,null]}]}]`
 	if got := chartsJSON(t, s, "Sheet1"); got != want {
 		t.Errorf("Charts:\n got %s\nwant %s", got, want)
 	}
@@ -88,8 +90,9 @@ func TestChartsScatterAndDefaults(t *testing.T) {
 	})
 	// Number categories are the X values; the default size is the size of
 	// the file.
-	want := `[{"type":"scatter","title":"","xAxisTitle":"","yAxisTitle":"","legend":"none","row":1,"col":1,"width":480,"height":288,` +
-		`"series":[{"name":"XY","categories":["10","n/a","30"],"x":[10,null,30],"values":[10,null,30]}]}]`
+	want := `[{"type":"scatter","index":0,"fixed":true,"title":"","xAxisTitle":"","yAxisTitle":"","legend":"none","row":1,"col":1,"width":480,"height":288,` +
+		`"series":[{"name":"XY","nameRef":"","categoriesRef":"Sheet1!$B$2:$B$4","valuesRef":"Sheet1!$B$2:$B$4",` +
+		`"categories":["10","n/a","30"],"x":[10,null,30],"values":[10,null,30]}]}]`
 	if got := chartsJSON(t, s, "Sheet1"); got != want {
 		t.Errorf("Charts:\n got %s\nwant %s", got, want)
 	}
@@ -128,5 +131,309 @@ func TestChartSeriesLimitsAndDateCategories(t *testing.T) {
 	// general text.
 	if text := chartCategoryText(werkbook.Value{Type: werkbook.TypeNumber, Number: 1.5}, "General", fmtr); text != "1.5" {
 		t.Errorf("general category text = %q", text)
+	}
+}
+
+// specOf returns the spec that gives a chart the settings that it has.
+func specOf(c Chart) ChartSpec {
+	spec := ChartSpec{
+		Type: c.Type, Title: c.Title, XAxisTitle: c.XAxisTitle, YAxisTitle: c.YAxisTitle, Legend: c.Legend,
+		Row: c.Row, Col: c.Col, Width: c.Width, Height: c.Height,
+	}
+	for _, ser := range c.Series {
+		ss := ChartSeriesSpec{NameRef: ser.NameRef, CategoriesRef: ser.CategoriesRef, ValuesRef: ser.ValuesRef}
+		if ser.NameRef == "" {
+			ss.Name = ser.Name
+		}
+		spec.Series = append(spec.Series, ss)
+	}
+	return spec
+}
+
+func chartsOf(t *testing.T, s *Session, sheet string) []Chart {
+	t.Helper()
+	charts, err := s.Charts(sheet)
+	if err != nil {
+		t.Fatalf("Charts: %v", err)
+	}
+	return charts
+}
+
+func TestSetChartOfAChartOfTheLibrary(t *testing.T) {
+	s := NewSession()
+	if _, err := s.OpenExample("charts"); err != nil {
+		t.Fatalf("OpenExample: %v", err)
+	}
+	before := chartsJSON(t, s, "Charts")
+	first := chartsOf(t, s, "Charts")[0]
+	if first.Fixed || first.Index != 0 || first.Series[1].ValuesRef != "Charts!$C$2:$C$7" {
+		t.Fatalf("chart of the example = %+v", first)
+	}
+
+	// The settings that the chart has make no step.
+	res, err := s.SetChart("Charts", 0, specOf(first))
+	if err != nil {
+		t.Fatalf("SetChart with no change: %v", err)
+	}
+	if res.History.CanUndo {
+		t.Errorf("SetChart with no change made a step: %+v", res.History)
+	}
+
+	// All settings of a chart of the library can change.
+	spec := specOf(first)
+	spec.Type = "line"
+	spec.Title = "Edited"
+	spec.Legend = "top"
+	spec.Row, spec.Col = 4, 7
+	spec.Width, spec.Height = 320, 200
+	spec.Series = []ChartSeriesSpec{{Name: "Only", CategoriesRef: "A2:A7", ValuesRef: "c2:c7"}}
+	res, err = s.SetChart("Charts", 0, spec)
+	if err != nil {
+		t.Fatalf("SetChart: %v", err)
+	}
+	if !res.History.CanUndo || res.History.UndoLabel != "Edit chart" {
+		t.Errorf("history after SetChart = %+v", res.History)
+	}
+	got := chartsOf(t, s, "Charts")[0]
+	if got.Type != "line" || got.Title != "Edited" || got.Legend != "top" || got.Row != 4 || got.Col != 7 ||
+		got.Width != 320 || got.Height != 200 || len(got.Series) != 1 || got.Series[0].Name != "Only" ||
+		got.Series[0].ValuesRef != "Charts!$C$2:$C$7" || *got.Series[0].Values[0] != 4 {
+		t.Fatalf("chart after SetChart = %+v", got)
+	}
+	after := chartsJSON(t, s, "Charts")
+
+	// A cell edit and a structural edit after the chart edit: the undo
+	// data of the chart is valid again when they are undone.
+	if err := s.SetCell("Charts", 2, 3, "99"); err != nil {
+		t.Fatalf("SetCell: %v", err)
+	}
+	if _, err := s.InsertRows("Charts", 1, 2); err != nil {
+		t.Fatalf("InsertRows: %v", err)
+	}
+	if got := chartsOf(t, s, "Charts")[0]; got.Row != 6 || got.Series[0].ValuesRef != "Charts!$C$4:$C$9" {
+		t.Errorf("chart after InsertRows: row %d, values %s", got.Row, got.Series[0].ValuesRef)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := s.Undo(); err != nil {
+			t.Fatalf("Undo %d: %v", i, err)
+		}
+	}
+	if got := chartsJSON(t, s, "Charts"); got != after {
+		t.Errorf("charts after the undo of the later steps:\n got %s\nwant %s", got, after)
+	}
+	hr, err := s.Undo()
+	if err != nil {
+		t.Fatalf("Undo of the chart edit: %v", err)
+	}
+	if hr.Label != "Edit chart" || hr.Sheet != "Charts" || hr.Select != nil {
+		t.Errorf("result of the undo = %+v", hr)
+	}
+	if got := chartsJSON(t, s, "Charts"); got != before {
+		t.Errorf("charts after the undo:\n got %s\nwant %s", got, before)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := s.Redo(); err != nil {
+			t.Fatalf("Redo %d: %v", i, err)
+		}
+	}
+	if got := chartsOf(t, s, "Charts")[0]; got.Title != "Edited" || got.Row != 6 {
+		t.Errorf("chart after the redo of all steps = %+v", got)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := s.Undo(); err != nil {
+			t.Fatalf("second Undo %d: %v", i, err)
+		}
+	}
+	if got := chartsJSON(t, s, "Charts"); got != before {
+		t.Errorf("charts after the second undo of all steps:\n got %s\nwant %s", got, before)
+	}
+}
+
+func TestSetChartOfAChartOfAFile(t *testing.T) {
+	s := chartSession(t, werkbook.Chart{
+		Type: werkbook.ChartColumn, Title: "Sales", Anchor: "D3", Width: 300, Height: 200,
+		Series: []werkbook.ChartSeries{{NameRef: "B1", Categories: "A2:A4", Values: "B2:B4"}},
+	})
+	before := chartsJSON(t, s, "Sheet1")
+	cur := chartsOf(t, s, "Sheet1")[0]
+	if !cur.Fixed {
+		t.Fatal("the chart of an opened file is not fixed")
+	}
+	if res, err := s.SetChart("Sheet1", 0, specOf(cur)); err != nil || res.History.CanUndo {
+		t.Fatalf("SetChart with no change: history %+v, error %v", res.History, err)
+	}
+
+	// The settings that are fixed give an error and no step.
+	fixed := map[string]func(*ChartSpec){
+		"type":   func(c *ChartSpec) { c.Type = "line" },
+		"anchor": func(c *ChartSpec) { c.Row++ },
+		"size":   func(c *ChartSpec) { c.Width += 10 },
+		"series": func(c *ChartSpec) { c.Series = append(c.Series, c.Series[0]) },
+	}
+	for name, change := range fixed {
+		spec := specOf(cur)
+		change(&spec)
+		if _, err := s.SetChart("Sheet1", 0, spec); !errors.Is(err, werkbook.ErrChartSettingFixed) {
+			t.Errorf("change of the %s: error = %v, want ErrChartSettingFixed", name, err)
+		}
+	}
+	if s.History().CanUndo || chartsJSON(t, s, "Sheet1") != before {
+		t.Fatal("a SetChart that failed changed the chart or the history")
+	}
+
+	spec := specOf(cur)
+	spec.Title = "Edited"
+	spec.YAxisTitle = "USD"
+	spec.Legend = "none"
+	spec.Series[0].NameRef, spec.Series[0].Name = "", "Literal"
+	spec.Series[0].ValuesRef = "B2:B3"
+	if _, err := s.SetChart("Sheet1", 0, spec); err != nil {
+		t.Fatalf("SetChart: %v", err)
+	}
+	check := func(label string, s *Session) {
+		t.Helper()
+		got := chartsOf(t, s, "Sheet1")[0]
+		if got.Title != "Edited" || got.YAxisTitle != "USD" || got.Legend != "none" || got.Series[0].Name != "Literal" ||
+			got.Series[0].NameRef != "" || got.Series[0].ValuesRef != "Sheet1!$B$2:$B$3" || len(got.Series[0].Values) != 3 {
+			t.Fatalf("%s: chart = %+v", label, got)
+		}
+	}
+	check("after SetChart", s)
+	data, err := s.Save()
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reopened := NewSession()
+	if _, err := reopened.Open(data); err != nil {
+		t.Fatalf("Open of the saved file: %v", err)
+	}
+	check("reopened", reopened)
+
+	if _, err := s.Undo(); err != nil {
+		t.Fatalf("Undo: %v", err)
+	}
+	if got := chartsJSON(t, s, "Sheet1"); got != before {
+		t.Errorf("charts after the undo:\n got %s\nwant %s", got, before)
+	}
+	if _, err := s.Redo(); err != nil {
+		t.Fatalf("Redo: %v", err)
+	}
+	check("after the redo", s)
+}
+
+func TestRemoveChart(t *testing.T) {
+	sessions := map[string]func() (*Session, string){
+		"library": func() (*Session, string) {
+			s := NewSession()
+			if _, err := s.OpenExample("charts"); err != nil {
+				t.Fatalf("OpenExample: %v", err)
+			}
+			return s, "Charts"
+		},
+		"file": func() (*Session, string) {
+			s := NewSession()
+			if _, err := s.OpenExample("charts"); err != nil {
+				t.Fatalf("OpenExample: %v", err)
+			}
+			data, err := s.Save()
+			if err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+			if _, err := s.Open(data); err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			return s, "Charts"
+		},
+	}
+	for name, open := range sessions {
+		s, sheet := open()
+		before := chartsJSON(t, s, sheet)
+		all := chartsOf(t, s, sheet)
+		if all[0].Fixed != (name == "file") {
+			t.Fatalf("%s: fixed = %v", name, all[0].Fixed)
+		}
+
+		res, err := s.RemoveChart(sheet, 1)
+		if err != nil {
+			t.Fatalf("%s: RemoveChart: %v", name, err)
+		}
+		if res.History.UndoLabel != "Remove chart" {
+			t.Errorf("%s: history after RemoveChart = %+v", name, res.History)
+		}
+		got := chartsOf(t, s, sheet)
+		if len(got) != len(all)-1 || got[0].Title != all[0].Title || got[1].Title != all[2].Title || got[1].Index != 1 {
+			t.Fatalf("%s: charts after RemoveChart = %+v", name, got)
+		}
+		// An edit of a chart after the removal, then an undo of both.
+		spec := specOf(got[1])
+		spec.Title = "After the removal"
+		if _, err := s.SetChart(sheet, 1, spec); err != nil {
+			t.Fatalf("%s: SetChart after RemoveChart: %v", name, err)
+		}
+		data, err := s.Save()
+		if err != nil {
+			t.Fatalf("%s: Save: %v", name, err)
+		}
+		reopened := NewSession()
+		if _, err := reopened.Open(data); err != nil {
+			t.Fatalf("%s: Open of the saved file: %v", name, err)
+		}
+		if got := chartsOf(t, reopened, sheet); len(got) != len(all)-1 || got[1].Title != "After the removal" {
+			t.Errorf("%s: charts of the saved file = %+v", name, got)
+		}
+		for i := 0; i < 2; i++ {
+			if _, err := s.Undo(); err != nil {
+				t.Fatalf("%s: Undo %d: %v", name, i, err)
+			}
+		}
+		if got := chartsJSON(t, s, sheet); got != before {
+			t.Errorf("%s: charts after the undo:\n got %s\nwant %s", name, got, before)
+		}
+		if _, err := s.Redo(); err != nil {
+			t.Fatalf("%s: Redo: %v", name, err)
+		}
+		if got := chartsOf(t, s, sheet); len(got) != len(all)-1 {
+			t.Errorf("%s: %d charts after the redo, want %d", name, len(got), len(all)-1)
+		}
+	}
+}
+
+func TestChartEditErrors(t *testing.T) {
+	s := NewSession()
+	if _, err := s.OpenExample("charts"); err != nil {
+		t.Fatalf("OpenExample: %v", err)
+	}
+	before := chartsJSON(t, s, "Charts")
+	cur := chartsOf(t, s, "Charts")[0]
+	bad := map[string]func(*ChartSpec){
+		"legend":       func(c *ChartSpec) { c.Legend = "middle" },
+		"type":         func(c *ChartSpec) { c.Type = "radar" },
+		"anchor":       func(c *ChartSpec) { c.Row = 0 },
+		"no series":    func(c *ChartSpec) { c.Series = nil },
+		"no values":    func(c *ChartSpec) { c.Series[0].ValuesRef = "" },
+		"values block": func(c *ChartSpec) { c.Series[0].ValuesRef = "B2:C7" },
+		"other sheet":  func(c *ChartSpec) { c.Series[0].ValuesRef = "Nope!B2:B7" },
+	}
+	for name, change := range bad {
+		spec := specOf(cur)
+		change(&spec)
+		if _, err := s.SetChart("Charts", 0, spec); err == nil {
+			t.Errorf("SetChart with a bad %s: no error", name)
+		}
+	}
+	if _, err := s.SetChart("Charts", 9, specOf(cur)); err == nil {
+		t.Error("SetChart with an index that has no chart: no error")
+	}
+	if _, err := s.SetChart("Nope", 0, specOf(cur)); err == nil {
+		t.Error("SetChart on a sheet that is not in the workbook: no error")
+	}
+	if _, err := s.RemoveChart("Charts", -1); err == nil {
+		t.Error("RemoveChart with a negative index: no error")
+	}
+	if _, err := s.RemoveChart("Nope", 0); err == nil {
+		t.Error("RemoveChart on a sheet that is not in the workbook: no error")
+	}
+	if s.History().CanUndo || chartsJSON(t, s, "Charts") != before {
+		t.Error("a call that failed changed the charts or the history")
 	}
 }

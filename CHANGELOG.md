@@ -64,8 +64,13 @@ Callers of these three methods can see a different result than before.
   `ErrSheetHasDrawing` for a sheet of an opened file that has a drawing part
   (charts, images or shapes).
 - **Web editor**: the editor shows the charts of a sheet (column, bar, line,
-  pie and scatter) and draws them again after each edit. See "Contract
-  additions: charts" in `cmd/web/README.md`.
+  pie and scatter) and draws them again after each edit. A click on a chart
+  selects it and opens a panel with its settings: type, title, axis titles,
+  legend, position, size, and the name, the categories and the values of
+  each series. Each change is one undo step (`setChart`). Delete, or the
+  button of the panel, removes the chart (`removeChart`). For a chart of an
+  opened file the type, the position, the size and the number of series
+  cannot change. See "Contract additions: charts" in `cmd/web/README.md`.
   The start screen has six example workbooks that open with one click
   (`examples`, `openExample`). `make web-run` now builds `werkbook.wasm`
   again when a Go file changes and reloads the open pages when a static
@@ -134,6 +139,16 @@ Callers of these three methods can see a different result than before.
     drawings of the sheet stay. It returns `ErrChartDrawingShared` when
     another sheet has the same drawing part (a `CopySheet` in the same
     workbook).
+  - Both return a `*ChartUndo`. `ChartUndo.Undo` restores the chart from
+    before the edit; for a chart of an opened file it restores the tree of
+    the chart part and the parts that a removal changed, so the file has its
+    old bytes again. As a `StructuralUndo`, it returns an error, and changes
+    nothing, when the workbook changed after the edit.
+  - `Sheet.ChartFromFile(index)` reports whether a chart is a chart of an
+    opened file, which has the settings that `SetChart` cannot change.
+  - A sheet that shows the same chart part as another sheet (a `CopySheet`
+    in the same workbook) now has a `SetChart` of that sheet in its
+    `Charts()` at once.
   - `ooxml.RemoveSheetChart` does the removal on the opaque entries, and
     `ooxml.SheetChartRef.DrawingPath` gives the drawing part of a chart.
 

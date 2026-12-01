@@ -38,7 +38,7 @@ func TestSetChartOfAddedChart(t *testing.T) {
 	c.Legend = werkbook.ChartLegendBottom
 	c.Anchor = "G4"
 	c.Series = append(c.Series, werkbook.ChartSeries{NameRef: "C1", Categories: "A2:A4", Values: "C2:C4"})
-	if err := s.SetChart(0, c); err != nil {
+	if _, err := s.SetChart(0, c); err != nil {
 		t.Fatalf("SetChart: %v", err)
 	}
 
@@ -63,7 +63,7 @@ func TestSetChartErrorsLeaveTheChart(t *testing.T) {
 	addTestChart(t, s, "Sales")
 	before := s.Charts()[0]
 
-	if err := s.SetChart(1, before); err == nil {
+	if _, err := s.SetChart(1, before); err == nil {
 		t.Error("SetChart(1) of a sheet with one chart: no error")
 	}
 	bad := []func(c *werkbook.Chart){
@@ -77,7 +77,7 @@ func TestSetChartErrorsLeaveTheChart(t *testing.T) {
 		c := s.Charts()[0]
 		c.Series = append([]werkbook.ChartSeries(nil), c.Series...)
 		change(&c)
-		if err := s.SetChart(0, c); err == nil {
+		if _, err := s.SetChart(0, c); err == nil {
 			t.Errorf("change %d: no error", i)
 		}
 		if got := s.Charts()[0]; !reflect.DeepEqual(got, before) {
@@ -90,13 +90,13 @@ func TestRemoveChartOfAddedChart(t *testing.T) {
 	f, s := chartFixture(t)
 	addTestChart(t, s, "First")
 	addTestChart(t, s, "Second")
-	if err := s.RemoveChart(0); err != nil {
+	if _, err := s.RemoveChart(0); err != nil {
 		t.Fatalf("RemoveChart: %v", err)
 	}
 	if got := s.Charts(); len(got) != 1 || got[0].Title != "Second" {
 		t.Fatalf("Charts after RemoveChart = %+v", got)
 	}
-	if err := s.RemoveChart(1); err == nil {
+	if _, err := s.RemoveChart(1); err == nil {
 		t.Error("RemoveChart(1) of a sheet with one chart: no error")
 	}
 	names := zipEntryNames(t, saveChartFile(t, f))
@@ -127,7 +127,7 @@ func TestSetChartOfFileChart(t *testing.T) {
 		unchanged := saveChartFile(t, f)
 
 		// A write of the chart with no change is no change.
-		if err := s.SetChart(0, s.Charts()[0]); err != nil {
+		if _, err := s.SetChart(0, s.Charts()[0]); err != nil {
 			t.Fatalf("%s: SetChart with no change: %v", file, err)
 		}
 		if a, b := zipEntries(t, unchanged), zipEntries(t, saveChartFile(t, f)); !reflect.DeepEqual(a, b) {
@@ -141,7 +141,7 @@ func TestSetChartOfFileChart(t *testing.T) {
 		c.Series = append([]werkbook.ChartSeries(nil), c.Series...)
 		c.Series[0].Name, c.Series[0].NameRef = "Renamed", ""
 		c.Series[0].Values = last.Values
-		if err := s.SetChart(0, c); err != nil {
+		if _, err := s.SetChart(0, c); err != nil {
 			t.Fatalf("%s: SetChart: %v", file, err)
 		}
 		got := s.Charts()[0]
@@ -212,7 +212,7 @@ func TestSetChartOfFileChartFixedSettings(t *testing.T) {
 			c := s.Charts()[0]
 			c.Series = append([]werkbook.ChartSeries(nil), c.Series...)
 			change(&c)
-			if err := s.SetChart(0, c); !errors.Is(err, werkbook.ErrChartSettingFixed) {
+			if _, err := s.SetChart(0, c); !errors.Is(err, werkbook.ErrChartSettingFixed) {
 				t.Errorf("%s: change of the %s: error = %v, want ErrChartSettingFixed", file, name, err)
 			}
 		}
@@ -220,7 +220,7 @@ func TestSetChartOfFileChartFixedSettings(t *testing.T) {
 		c := s.Charts()[0]
 		c.Title = "Not written"
 		c.Legend = "middle"
-		if err := s.SetChart(0, c); err == nil {
+		if _, err := s.SetChart(0, c); err == nil {
 			t.Errorf("%s: SetChart with a bad legend: no error", file)
 		}
 		if got := s.Charts()[0]; !reflect.DeepEqual(got, before) {
@@ -265,7 +265,7 @@ func TestRemoveChartOfFileChart(t *testing.T) {
 		before := s.Charts()
 		source := zipEntries(t, file)
 
-		if err := s.RemoveChart(0); err != nil {
+		if _, err := s.RemoveChart(0); err != nil {
 			t.Fatalf("%s: RemoveChart: %v", file, err)
 		}
 		if got := s.Charts(); !reflect.DeepEqual(got, before[1:]) && !(len(got) == 0 && len(before) == 1) {
@@ -305,7 +305,7 @@ func TestRemoveChartOfFileChart(t *testing.T) {
 
 		// The other charts can be removed too, and the sheet has none.
 		for len(s.Charts()) > 0 {
-			if err := s.RemoveChart(len(s.Charts()) - 1); err != nil {
+			if _, err := s.RemoveChart(len(s.Charts()) - 1); err != nil {
 				t.Fatalf("%s: RemoveChart: %v", file, err)
 			}
 		}
@@ -333,10 +333,10 @@ func TestRemoveChartKeepsAnEditOfAnotherChart(t *testing.T) {
 	}
 	c := s.Charts()[1]
 	c.Title = "Kept edit"
-	if err := s.SetChart(1, c); err != nil {
+	if _, err := s.SetChart(1, c); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RemoveChart(0); err != nil {
+	if _, err := s.RemoveChart(0); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.Charts()[0].Title; got != "Kept edit" {
@@ -365,7 +365,7 @@ func TestRemoveChartOfSharedDrawing(t *testing.T) {
 		t.Skip("CopySheet does not share the drawing part")
 	}
 	n := len(s.Charts())
-	if err := s.RemoveChart(0); !errors.Is(err, werkbook.ErrChartDrawingShared) {
+	if _, err := s.RemoveChart(0); !errors.Is(err, werkbook.ErrChartDrawingShared) {
 		t.Fatalf("RemoveChart error = %v, want ErrChartDrawingShared", err)
 	}
 	if len(s.Charts()) != n || len(f.Sheet("Copy").Charts()) != n {

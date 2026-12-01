@@ -89,6 +89,10 @@ func main() {
 		"find":       find,
 		"replace":    replace,
 		"replaceAll": replaceAll,
+
+		// Charts.
+		"setChart":    setChart,
+		"removeChart": removeChart,
 	}
 
 	obj := js.Global().Get("Object").New()
@@ -186,6 +190,34 @@ func charts(args []js.Value) (any, error) {
 		return nil, err
 	}
 	return map[string][]bridge.Chart{"charts": list}, nil
+}
+
+func setChart(args []js.Value) (any, error) {
+	sheet, err := argString(args, 0, "sheet")
+	if err != nil {
+		return nil, err
+	}
+	index, err := argInt(args, 1, "index")
+	if err != nil {
+		return nil, err
+	}
+	var spec bridge.ChartSpec
+	if err := argJSON(args, 2, "chart", &spec); err != nil {
+		return nil, err
+	}
+	return session.SetChart(sheet, index, spec)
+}
+
+func removeChart(args []js.Value) (any, error) {
+	sheet, err := argString(args, 0, "sheet")
+	if err != nil {
+		return nil, err
+	}
+	index, err := argInt(args, 1, "index")
+	if err != nil {
+		return nil, err
+	}
+	return session.RemoveChart(sheet, index)
 }
 
 func setCell(args []js.Value) (any, error) {

@@ -171,6 +171,15 @@ func (s *Sheet) Charts() []Chart {
 	return out
 }
 
+// ChartFromFile reports whether the chart at index in Charts() is a chart
+// of the drawing part of an opened file. SetChart cannot change the type,
+// the anchor, the size and the number of series of such a chart. It is
+// false for a chart that AddChart made and for an index with no chart.
+func (s *Sheet) ChartFromFile(index int) bool {
+	charts := s.allCharts()
+	return index >= 0 && index < len(charts) && charts[index].fromFile
+}
+
 // ChartSeriesData is the data of one chart series, read from the cells.
 type ChartSeriesData struct {
 	Name       string

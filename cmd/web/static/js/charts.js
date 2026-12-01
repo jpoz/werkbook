@@ -1,13 +1,13 @@
 // Charts. The module reads charts(sheet) and draws each chart as SVG in
-// #chart-layer, at the anchor cell of the chart. The charts are a view: they
-// show the current cell values, and they do not take the mouse, so the cells
-// below a chart stay in reach.
+// #chart-layer, at the anchor cell of the chart. The charts show the current
+// cell values. After each draw the module emits 'charts' with the list of
+// the charts; chartedit.js selects and changes charts.
 //
-// Limits of this stage: the editor does not make or change charts, and it
-// does not use the colours and the number formats of the chart parts of a
-// file. A chart kind that the module cannot draw shows as a box with a note.
+// Limits of this stage: the module does not use the colours and the number
+// formats of the chart parts of a file. A chart kind that the module cannot
+// draw shows as a box with a note.
 
-import { el, S, on, rawCall } from './core.js';
+import { el, S, on, emit, rawCall } from './core.js';
 import { ensureExtent, render } from './grid.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -392,6 +392,7 @@ function refresh() {
   if (!layer) return;
   if (S.state !== 'editor' || !S.sheet || !S.rows || !S.cols) {
     layer.replaceChildren();
+    emit('charts', []);
     return;
   }
   // rawCall: an engine that has no charts function gives no charts, and no
@@ -401,12 +402,14 @@ function refresh() {
   const frag = document.createDocumentFragment();
   let lastRow = 0;
   let lastCol = 0;
-  for (const chart of charts) {
+  for (const [i, chart] of charts.entries()) {
     if (!chart || !Array.isArray(chart.series) || !(chart.width > 0) || !(chart.height > 0)) continue;
     const left = S.cols.offset(Math.max(1, chart.col));
     const top = S.rows.offset(Math.max(1, chart.row));
     const frame = document.createElement('div');
     frame.className = 'chart-frame';
+    // The index of the chart for setChart and removeChart.
+    frame.dataset.chartIndex = String(Number.isInteger(chart.index) ? chart.index : i);
     frame.style.left = `${left}px`;
     frame.style.top = `${top}px`;
     frame.style.width = `${chart.width}px`;
@@ -428,6 +431,7 @@ function refresh() {
     ensureExtent(Math.min(lastRow, S.rowLimit), Math.min(lastCol, S.colLimit));
     render(false);
   }
+  emit('charts', charts);
 }
 
 // schedule draws the charts one time for a group of events (a write emits

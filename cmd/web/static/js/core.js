@@ -81,6 +81,7 @@ export const el = {
   fnHint: $('fn-hint'),
   contextMenu: $('context-menu'),
   findBar: $('find-bar'),
+  chartPanel: $('chart-panel'),
 };
 
 export const screens = {
@@ -234,7 +235,8 @@ export function clearStatus() {
 // ---------------------------------------------------------------- event bus
 //
 // Events (PLAN.md, section 6.2): workbook, sheet, render, selection, write,
-// history, edit:start, edit:end, edit:change.
+// history, edit:start, edit:end, edit:change, charts (data: the Chart[] of
+// the sheet on screen, after charts.js drew them).
 
 const handlers = new Map();
 

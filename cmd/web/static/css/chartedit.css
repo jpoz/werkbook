@@ -1,0 +1,137 @@
+/* Chart editing (chartedit.js): the selected chart and the panel with its
+   settings. */
+
+/* #overlay takes no mouse events. A chart takes them when the engine can
+   change charts, so a click selects the chart. */
+#chart-layer.editable .chart-frame {
+  pointer-events: auto;
+  cursor: pointer;
+}
+/* The selected chart shows above a chart that covers a part of it. */
+.chart-frame.selected {
+  z-index: 1;
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+#chart-panel {
+  position: fixed;
+  top: 96px;
+  right: 24px;
+  z-index: 11;
+  width: min(280px, calc(100vw - 16px));
+  max-height: calc(100vh - 150px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+/* The panel scrolls: its parts keep their height. */
+#chart-panel > * { flex-shrink: 0; }
+#chart-panel[data-side="left"] {
+  right: auto;
+  left: 24px;
+}
+
+/* The panel belongs to the editor screen. */
+body:not([data-state="editor"]) #chart-panel { display: none; }
+
+#chart-panel h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ce-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ce-head,
+.ce-series > .ce-row {
+  justify-content: space-between;
+}
+.ce-foot {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.ce-place { align-items: flex-end; }
+.ce-place .ce-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.ce-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#chart-panel input,
+#chart-panel select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 28px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--sheet-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 3px 7px;
+}
+#chart-panel input:focus,
+#chart-panel select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+#chart-panel input:disabled,
+#chart-panel select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ce-note {
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  background: var(--accent-soft);
+  border-radius: 5px;
+}
+
+.ce-series-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ce-series {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.ce-series-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+#chart-panel .btn.ce-small {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+#chart-panel .btn.link.ce-small { padding: 0 2px; }
