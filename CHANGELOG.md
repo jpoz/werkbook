@@ -80,6 +80,10 @@ Callers of these three methods can see a different result than before.
   (`examples`, `openExample`). `make web-run` now builds `werkbook.wasm`
   again when a Go file changes and reloads the open pages when a static
   file changes (server flag `-watch`, with `-dev`).
+  The editor keeps the workbook and the view of each tab in the browser
+  (IndexedDB and `sessionStorage`), so a load of the page shows them again:
+  a reload by the user, the reload of `make web-run`, or a new visit. The
+  undo history is not kept. See "Local state" in `cmd/web/README.md`.
 - **Cell snapshots**: `Sheet.SnapshotCell` and `Sheet.RestoreCell` read and
   write the full stored state of one cell (value, formula, formula kind,
   style) through `CellSnapshot`. They are the base for undo and for copy
