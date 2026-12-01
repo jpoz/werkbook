@@ -19,6 +19,39 @@ type RegionResult struct {
 	Header bool `json:"header"`
 }
 
+// SpillResult is the result of SpillRange.
+type SpillResult struct {
+	// Range is the spilled range that has the cell, with the cell of the
+	// formula at its top left. It is nil when the cell is in no spilled range.
+	Range *Range `json:"range"`
+}
+
+// SpillRange returns the spilled range that has the cell (row, col): the
+// range of a dynamic array formula whose result covers more than one cell.
+// The cell can be the cell of the formula or one of the cells that the
+// formula spills into. A blocked spill (#SPILL!) has no range.
+func (s *Session) SpillRange(sheet string, row, col int) (SpillResult, error) {
+	sh, err := s.sheet(sheet)
+	if err != nil {
+		return SpillResult{}, err
+	}
+	if _, err := cellRef(row, col); err != nil {
+		return SpillResult{}, err
+	}
+	s.ensureCalculated()
+	for _, sp := range s.spillRects(sh) {
+		if !sp.contains(row, col) {
+			continue
+		}
+		// A formula with a result of one cell has a rectangle of one cell.
+		if sp.row1 == sp.row2 && sp.col1 == sp.col2 {
+			continue
+		}
+		return SpillResult{Range: &Range{Row1: sp.row1, Col1: sp.col1, Row2: sp.row2, Col2: sp.col2}}, nil
+	}
+	return SpillResult{}, nil
+}
+
 // occupancy answers "is this cell empty" for navigation. A cell is not empty
 // when it has a value or a formula (also a formula that gives ""), or when it
 // is a spill follower with a value. A cell with only a style is empty. A

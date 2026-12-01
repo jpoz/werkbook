@@ -350,6 +350,11 @@ func (s *Session) spillRects(sh *werkbook.Sheet) []rect {
 			if !ok {
 				continue
 			}
+			// A blocked spill publishes no range. For a formula from a
+			// file, SpillBounds then gives the range that the file stored.
+			if v := c.Value(); v.Type == werkbook.TypeError && v.String == "#SPILL!" {
+				continue
+			}
 			rects = append(rects, rect{row1: row.Num(), col1: c.Col(), row2: toRow, col2: toCol})
 		}
 	}

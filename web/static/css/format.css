@@ -15,6 +15,11 @@
   margin: 0 4px;
 }
 .fmt-select:disabled { opacity: 0.45; }
+/* The label element of the select; its text is hidden. */
+.fmt-numfmt {
+  position: relative;
+  display: inline-flex;
+}
 
 .fmt-color {
   display: inline-flex;

@@ -268,6 +268,10 @@ func IsDynamicArrayFormula(f string) bool {
 	tokens, err := Tokenize(f)
 	if err == nil {
 		for _, tok := range tokens {
+			if tok.Type == TokSpill {
+				// A1# is the operator form of ANCHORARRAY(A1).
+				return true
+			}
 			if tok.Type != TokFunc {
 				continue
 			}

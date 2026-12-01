@@ -105,6 +105,75 @@ panel.
   array when the commands follow the state. The comment of that function
   has the fields of a command.
 
+## Scripting interface (`window.workbook`)
+
+A program that operates the editor for a user (an agent, a browser test)
+reads and writes cells with `window.workbook` (`static/js/scripting.js`).
+It needs no screenshot to read a value, and no click to write one.
+
+```js
+workbook.setRange("Q10", [["Category", "Spent"]]);
+workbook.setFormula("Q11", '=SORT(UNIQUE(FILTER(C2:C500,C2:C500<>"")))');
+workbook.setFormula("R11", "=SUMIF(C:C,Q11#,G:G)");
+workbook.getRange("Q11#");   // [["Food"], ["Fuel"], ["Rent"]]
+workbook.getValues("R11#");  // [[40], [40], [70]]
+workbook.help();             // the text of all functions
+```
+
+- A reference is text: `"B5"`, `"B5:D9"`, `"Sheet2!A1:C3"`,
+  `"'My sheet'!A1"` or `"Q11#"` (the range that the formula in Q11 spills
+  into). With no sheet name it is on the sheet on screen.
+- The functions are synchronous. A failure throws an `Error` whose message
+  says what is wrong.
+
+| Function | Result |
+| --- | --- |
+| `help()` | The text of the interface. |
+| `sheets()` | `{ name, usedRange, active }[]`. `usedRange` is `"A1:R68"`, or `null` for an empty sheet. |
+| `usedRange(sheet?)` | The used range of a sheet, or `null`. |
+| `getCell(ref)` | `{ ref, sheet, display, value, input, formula, type, spill, readOnly }`. `formula` is the formula text or `null`. `spill` is the spilled range that has the cell, or `null`. |
+| `getRange(ref)` | The shown text of each cell: rows of columns of strings. |
+| `getValues(ref)` | The values: a number, a string, a boolean, or `null` for an empty cell. No number format applies. |
+| `getFormulas(ref)` | The editor text of each cell: `"=SUM(A1:A3)"` for a formula, else the typed value. |
+| `spillRange(ref)` | `"Q11:Q68"` when the cell is in a spilled range, else `null`. |
+| `selection()` | `{ sheet, active, range }`. |
+| `setCell(ref, value)` | Writes one cell and returns `getCell(ref)`. `value` is a string as a user types it (the input rules of `setCell` apply), a number, a boolean, or `null` to clear. |
+| `setFormula(ref, text)` | As `setCell`. It adds the leading `=` when it is absent. |
+| `setRange(ref, rows)` | Writes rows of columns of values from the top left cell of `ref`, as one undo step. It returns the range that it wrote. |
+| `clearRange(ref)` | Removes values and formulas; styles stay. It returns `{ cleared, skipped }`. |
+| `select(ref)` | Selects the range, shows its sheet and returns `selection()`. |
+
+- A write is a write of the editor: it is one undo step, it sets the mark
+  for unsaved changes and the grid shows it. An open cell edit is committed
+  first.
+- A cell that a formula spills into is read-only, as in the grid:
+  `setCell` and `setRange` throw, and the message names the cell that has
+  the formula.
+- The attribute `data-scripting` of `#grid` and a line in the console name
+  the interface, so a program that reads the page can find it.
+
+## The grid as text
+
+The grid builds only the cells near the view. A screen reader, and a
+program that reads the page for a user, get these cells from the
+accessibility tree (`static/js/grid.js`):
+
+- `#grid` has the role `grid`. Each built row is a node with the role
+  `row`, and each cell that has content is a `gridcell` with the name
+  `"B5: 12.50"`: the address and the shown text. The address is in the name
+  because the headers are not in the rows.
+- An empty cell has no role, so the tree has only the content. The active
+  cell is always a `gridcell` (`"B5: empty"`), and `aria-activedescendant`
+  of `#grid` refers to it.
+- A cell that a formula spills into has `aria-readonly`.
+- `data-selection` of `#grid` is the selected range. `data-spill` is the
+  spilled range that has the active cell (see "Spill references").
+- A cell whose text does not fit shows the full text as a tooltip.
+- Typed text can have a tab or a line break character in it (a program
+  that types for a user sends `Category⇥Spent` as one text, with no key
+  event). A tab character then does what the Tab key does, and a line break
+  does what Enter does. Pasted text goes into the edited cell as it is.
+
 ## JavaScript API contract
 
 The loader `static/js/engine.js` starts the WASM module and gives an
@@ -157,7 +226,7 @@ workbook and does not change the undo history.
 
 The contract is in these parts: the base functions in this section, one
 section for each milestone of stage 2, and one section for each later
-addition (charts, examples, import, number formats). Where a later section changes a
+addition (charts, examples, import, number formats, spill references). Where a later section changes a
 function or a type of an earlier section, the later section is correct, and
 the tables of this section show the final form.
 
@@ -166,13 +235,13 @@ the tables of this section show the final form.
 | Group | Functions | Section |
 | --- | --- | --- |
 | Workbook | `version`, `newWorkbook`, `open`, `openExample`, `examples`, `save`, `sheets`, `addSheet`, `renameSheet`, `deleteSheet` | This section, "Examples" |
-| Read | `getRange`, `sheetMeta`, `charts` | This section, "Charts" |
+| Read | `getRange`, `getValues`, `sheetMeta`, `charts` | This section, "Charts", "Spill references" |
 | Charts | `setChart`, `removeChart` | "Charts" |
 | Edit cells | `setCell`, `setCells`, `clearRange`, `fill`, `copy`, `paste` | This section, milestone 1 |
 | History | `history`, `undo`, `redo` | Milestone 1 |
 | Formula editor | `functions`, `formulaContext`, `cycleRef` | Milestone 2 |
 | Layout | `setColWidth`, `setRowHeight`, `setFreeze` | Milestone 2, milestone 4 |
-| Navigation | `findEdge`, `currentRegion` | Milestone 2 |
+| Navigation | `findEdge`, `currentRegion`, `spillRange` | Milestone 2, "Spill references" |
 | Structure | `insertRows`, `deleteRows`, `insertCols`, `deleteCols` | Milestone 3 |
 | Format | `setStyle`, `cellFormat`, `formatPreview` | Milestone 3, "Number formats" |
 | Data | `sortRange`, `find`, `replace`, `replaceAll` | Milestone 4 |
@@ -1154,3 +1223,56 @@ type StylePatch = {
 
 - A format of a cell that the dialog cannot make from its settings shows in
   the category "Custom".
+
+## Contract additions: spill references
+
+A spill reference is the full range that a dynamic array formula spills
+into: `Q11#` is the result of the formula in Q11, with its size of this
+moment. A formula that reads it follows the size of the list:
+
+```text
+Q11: =SORT(UNIQUE(FILTER(C2:C500,C2:C500<>"")))
+R11: =SUMIF(C:C,Q11#,G:G)
+```
+
+- The `#` operator directly follows a reference to one cell: `Q11#`,
+  `$Q$11#`, `Sheet2!A1#`, `'My sheet'!A1#`. It binds before all other
+  operators. With a space before it, or after text that is not a
+  reference, `#` starts an error value (`#N/A`). An error value has
+  priority also directly after a reference.
+- It is the operator form of the function `ANCHORARRAY`. The parser of
+  the library (`formula/`) reads the two forms as the same call. An XLSX
+  file has only the function form (`_xlfn.ANCHORARRAY(Q11)`), which is what
+  Excel writes: `save` writes it, and the library gives it as the formula
+  text of an opened file.
+- `Cell.input` of `getRange` has the operator form, also for a formula
+  from a file, so the user edits the text that they typed.
+- A reference to a cell with no spilled range gives the value of that cell.
+
+### New functions
+
+| Function | Result fields |
+| --- | --- |
+| `spillRange(sheet, row, col)` | `range: Range \| null` |
+| `getValues(sheet, row1, col1, row2, col2)` | `values: (number \| string \| boolean \| null)[][]` |
+
+### `spillRange`
+
+- The result is the spilled range that has the cell: the cell of the
+  formula is its top left cell. The cell can be the cell of the formula or
+  one of the cells that the formula spills into.
+- `range` is `null` for all other cells: a value, an empty cell, a formula
+  with a result of one cell, and a blocked spill (`#SPILL!`).
+- The UI uses it for the outline of the spilled range of the active cell
+  (`static/js/spill.js`), and for `Q11#` in the name box, which selects the
+  range. Ctrl+arrow in a spilled list goes to its last cell (`findEdge`).
+
+### `getValues`
+
+- The result has one row for each row of the range, and one value for each
+  column: a number, a string, a boolean, or `null` for an empty cell. An
+  error value is its text (`"#N/A"`). A formula gives its result, and a
+  cell that a formula spills into gives its value.
+- No number format applies: a cell that shows `25%` gives `0.25`.
+- The corners can be given in any order. A range of more than 1,000,000
+  cells is an error.

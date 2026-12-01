@@ -510,6 +510,47 @@ function checksM2Navigation(wb) {
 // Milestone 3: structure and format.
 // ---------------------------------------------------------------------------
 
+function checksSpill(wb) {
+  check("spill operator, spillRange and getValues", () => {
+    ok(wb.newWorkbook());
+    ok(wb.setCells("Sheet1", [
+      { row: 2, col: 3, input: "food" }, { row: 2, col: 7, input: "10" },
+      { row: 3, col: 3, input: "rent" }, { row: 3, col: 7, input: "20" },
+      { row: 4, col: 3, input: "food" }, { row: 4, col: 7, input: "30" },
+      { row: 11, col: 17, input: '=SORT(UNIQUE(FILTER(C2:C100,C2:C100<>"")))' },
+      { row: 11, col: 18, input: "=SUMIF(C:C,Q11#,G:G)" },
+    ]));
+    // Q11# is the full spilled list, so one formula gives a value for each category.
+    const cells = ok(wb.getRange("Sheet1", 11, 17, 12, 18)).cells;
+    assert.deepEqual(cellAt(cells, 11, 18), {
+      row: 11, col: 18, display: "40", input: "=SUMIF(C:C,Q11#,G:G)", type: "number", formula: true,
+    });
+    assert.deepEqual(cellAt(cells, 12, 18), {
+      row: 12, col: 18, display: "20", input: "20", type: "number", formula: false, spill: true,
+    });
+
+    assert.deepEqual(ok(wb.spillRange("Sheet1", 11, 17)), { ok: true, range: R(11, 17, 12, 17) });
+    assert.deepEqual(ok(wb.spillRange("Sheet1", 12, 17)), { ok: true, range: R(11, 17, 12, 17) });
+    assert.deepEqual(ok(wb.spillRange("Sheet1", 13, 17)), { ok: true, range: null });
+    assert.deepEqual(ok(wb.spillRange("Sheet1", 2, 3)), { ok: true, range: null });
+    fails(wb.spillRange("Nope", 1, 1));
+    fails(wb.spillRange("Sheet1", 0, 1));
+
+    assert.deepEqual(ok(wb.getValues("Sheet1", 11, 17, 13, 18)), {
+      ok: true, values: [["food", 40], ["rent", 20], [null, null]],
+    });
+    fails(wb.getValues("Nope", 1, 1, 1, 1));
+    fails(wb.getValues("Sheet1", 1, 1, 1048576, 16384));
+
+    // A file has the function form; the editor text has the operator again.
+    const { data } = ok(wb.save());
+    ok(wb.open(data));
+    assert.equal(ok(wb.getRange("Sheet1", 11, 18, 11, 18)).cells[0].input, "=SUMIF(C:C,Q11#,G:G)");
+    assert.equal(ok(wb.getRange("Sheet1", 12, 18, 12, 18)).cells[0].display, "20");
+    ok(wb.newWorkbook());
+  });
+}
+
 function checksM3Structure(wb) {
   const inputs = (sheet) =>
     Object.fromEntries(ok(wb.getRange(sheet, 1, 1, 30, 10)).cells.map((c) => [`${c.row},${c.col}`, c.input]));
@@ -1264,6 +1305,8 @@ function run(engine, globalsBefore) {
   else console.log("skip M2 layout (setColWidth is not in the module)");
   if (typeof wb.findEdge === "function") checksM2Navigation(wb);
   else console.log("skip M2 navigation (findEdge is not in the module)");
+  if (typeof wb.spillRange === "function") checksSpill(wb);
+  else console.log("skip spill references (spillRange is not in the module)");
   // Milestone 3 is delivered in two groups.
   if (typeof wb.insertRows === "function") checksM3Structure(wb);
   else console.log("skip M3 structure (insertRows is not in the module)");
