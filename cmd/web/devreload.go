@@ -230,7 +230,7 @@ type wasmBuilder struct {
 }
 
 func newWasmBuilder(root, devDir string) (*wasmBuilder, error) {
-	for _, need := range []string{"go.mod", filepath.Join("cmd", "web", "wasm")} {
+	for _, need := range []string{"go.mod", filepath.Join("web", "wasm")} {
 		if _, err := os.Stat(filepath.Join(root, need)); err != nil {
 			return nil, fmt.Errorf("-watch: %s is not the repository root: %w", root, err)
 		}
@@ -249,7 +249,7 @@ func (b *wasmBuilder) build(ctx context.Context) error {
 	// The file is there only when the build did not finish. An error of
 	// the removal is not an error of the build.
 	defer func() { _ = os.Remove(tmp) }()
-	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", tmp, "./cmd/web/wasm")
+	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", tmp, "./web/wasm")
 	cmd.Dir = b.root
 	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
 	if out, err := cmd.CombinedOutput(); err != nil {
