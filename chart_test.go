@@ -438,10 +438,8 @@ func TestChartSurvivesOpenAndSave(t *testing.T) {
 	if got := rs.Charts(); len(got) != 1 || got[0].Title != "T" {
 		t.Errorf("Charts() of an opened file = %+v, want the chart of the file", got)
 	}
-	if err := rs.AddChart(chart); !errors.Is(err, werkbook.ErrSheetHasDrawing) {
-		t.Errorf("AddChart on a sheet with a drawing part: error = %v, want ErrSheetHasDrawing", err)
-	}
-	// A chart on a new sheet gets part names that the file does not have.
+	// A chart on a new sheet gets part names that the file does not have,
+	// leaving the drawing and chart parts of Sheet1 untouched.
 	added, err := reopened.NewSheet("More")
 	if err != nil {
 		t.Fatal(err)
@@ -474,6 +472,92 @@ func TestChartSurvivesOpenAndSave(t *testing.T) {
 	}
 }
 
+func TestAddChartToSheetWithExistingDrawing(t *testing.T) {
+	f, s := chartFixture(t)
+	firstChart := werkbook.Chart{Type: werkbook.ChartColumn, Title: "First", Anchor: "E2", Series: []werkbook.ChartSeries{{Values: "B2:B4"}}}
+	if err := s.AddChart(firstChart); err != nil {
+		t.Fatalf("AddChart: %v", err)
+	}
+	first := saveChartFile(t, f)
+
+	reopened, err := werkbook.Open(first)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	rs := reopened.Sheet("Sheet1")
+	secondChart := werkbook.Chart{
+		Type: werkbook.ChartLine, Title: "Second", Anchor: "E18",
+		Series: []werkbook.ChartSeries{{NameRef: "C1", Categories: "A2:A4", Values: "C2:C4"}},
+	}
+	if err := rs.AddChart(secondChart); err != nil {
+		t.Fatalf("AddChart on sheet with drawing: %v", err)
+	}
+	if got := rs.Charts(); len(got) != 2 || got[0].Title != "First" || got[1].Title != "Second" {
+		t.Fatalf("Charts() = %+v, want [First, Second]", got)
+	}
+	if !rs.ChartFromFile(0) || rs.ChartFromFile(1) {
+		t.Fatalf("ChartFromFile = (%v, %v), want (true, false)", rs.ChartFromFile(0), rs.ChartFromFile(1))
+	}
+
+	// The newly added chart is not fixed: its type and series can change, with undo.
+	edited := rs.Charts()[1]
+	edited.Type = werkbook.ChartBar
+	edited.Title = "Second edited"
+	edited.Series = append(edited.Series, werkbook.ChartSeries{NameRef: "B1", Categories: "A2:A4", Values: "B2:B4"})
+	uSet, err := rs.SetChart(1, edited)
+	if err != nil {
+		t.Fatalf("SetChart on newly added chart: %v", err)
+	}
+	if got := rs.Charts()[1]; got.Type != werkbook.ChartBar || len(got.Series) != 2 {
+		t.Fatalf("after SetChart = %+v", got)
+	}
+	uRem, err := rs.RemoveChart(1)
+	if err != nil {
+		t.Fatalf("RemoveChart on newly added chart: %v", err)
+	}
+	if len(rs.Charts()) != 1 {
+		t.Fatalf("Charts after RemoveChart = %d, want 1", len(rs.Charts()))
+	}
+	if err := uRem.Undo(); err != nil {
+		t.Fatalf("Undo RemoveChart: %v", err)
+	}
+	if got := rs.Charts(); len(got) != 2 || got[1].Title != "Second edited" {
+		t.Fatalf("Charts after Undo RemoveChart = %+v", got)
+	}
+	if err := uSet.Undo(); err != nil {
+		t.Fatalf("Undo SetChart: %v", err)
+	}
+	if got := rs.Charts()[1]; got.Type != werkbook.ChartLine || got.Title != "Second" || len(got.Series) != 1 {
+		t.Fatalf("Charts after Undo SetChart = %+v", got)
+	}
+
+	// CopySheet with a shared drawing: adding a chart to the copy keeps the source unchanged.
+	cp, err := reopened.CopySheet("Sheet1", "Copy")
+	if err != nil {
+		t.Fatalf("CopySheet: %v", err)
+	}
+	if err := cp.AddChart(werkbook.Chart{Type: werkbook.ChartPie, Title: "Copy only", Anchor: "J2", Series: []werkbook.ChartSeries{{Values: "B2:B4"}}}); err != nil {
+		t.Fatalf("AddChart on copy: %v", err)
+	}
+
+	second := saveChartFile(t, reopened)
+	// Original chart1.xml is preserved byte-for-byte.
+	if !bytes.Equal(readSheetXML(t, first, "xl/charts/chart1.xml"), readSheetXML(t, second, "xl/charts/chart1.xml")) {
+		t.Errorf("xl/charts/chart1.xml changed in the second save")
+	}
+
+	final, err := werkbook.Open(second)
+	if err != nil {
+		t.Fatalf("Open second save: %v", err)
+	}
+	if got := final.Sheet("Sheet1").Charts(); len(got) != 2 || got[0].Title != "First" || got[1].Title != "Second" || got[1].Type != werkbook.ChartLine {
+		t.Errorf("final Sheet1 charts = %+v", got)
+	}
+	if got := final.Sheet("Copy").Charts(); len(got) != 3 || got[2].Title != "Copy only" || got[2].Type != werkbook.ChartPie {
+		t.Errorf("final Copy charts = %+v", got)
+	}
+}
+
 func TestAddChartToFileWithOpaqueDrawing(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "template.xlsx")
@@ -482,33 +566,39 @@ func TestAddChartToFileWithOpaqueDrawing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	chart := werkbook.Chart{Type: werkbook.ChartLine, Anchor: "A1", Series: []werkbook.ChartSeries{{Values: "Sheet1!A1:A3"}}}
-	if err := f.Sheet("Sheet1").AddChart(chart); !errors.Is(err, werkbook.ErrSheetHasDrawing) {
-		t.Fatalf("AddChart error = %v, want ErrSheetHasDrawing", err)
+	chart := werkbook.Chart{Type: werkbook.ChartLine, Title: "Added", Anchor: "E2", Series: []werkbook.ChartSeries{{Values: "Sheet1!A1:A3"}}}
+	if err := f.Sheet("Sheet1").AddChart(chart); err != nil {
+		t.Fatalf("AddChart on Sheet1 with opaque drawing: %v", err)
 	}
 	added, err := f.NewSheet("Charts")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := added.AddChart(chart); err != nil {
-		t.Fatalf("AddChart: %v", err)
+		t.Fatalf("AddChart on new sheet: %v", err)
 	}
 	dst := filepath.Join(dir, "out.xlsx")
 	if err := f.SaveAs(dst); err != nil {
 		t.Fatalf("SaveAs: %v", err)
 	}
-	// The parts of the file keep their names and content.
-	for _, part := range []string{"xl/drawings/drawing1.xml", "xl/charts/chart1.xml"} {
-		if !bytes.Equal(readSheetXML(t, src, part), readSheetXML(t, dst, part)) {
-			t.Errorf("%s changed", part)
-		}
+	// The original chart part of the file keeps its name and content.
+	if !bytes.Equal(readSheetXML(t, src, "xl/charts/chart1.xml"), readSheetXML(t, dst, "xl/charts/chart1.xml")) {
+		t.Errorf("xl/charts/chart1.xml changed")
 	}
 	requireContains(t, "chart2.xml", string(readSheetXML(t, dst, "xl/charts/chart2.xml")), `<c:lineChart>`)
+	requireContains(t, "chart3.xml", string(readSheetXML(t, dst, "xl/charts/chart3.xml")), `<c:lineChart>`)
 	names := zipEntryNames(t, dst)
-	for _, part := range []string{"xl/drawings/drawing2.xml", "xl/drawings/_rels/drawing2.xml.rels"} {
+	for _, part := range []string{"xl/drawings/drawing1.xml", "xl/drawings/drawing2.xml", "xl/drawings/_rels/drawing2.xml.rels"} {
 		if !names[part] {
 			t.Errorf("%s is not in the file", part)
 		}
+	}
+	reopened, err := werkbook.Open(dst)
+	if err != nil {
+		t.Fatalf("Open out.xlsx: %v", err)
+	}
+	if got := reopened.Sheet("Charts").Charts(); len(got) != 1 || got[0].Title != "Added" {
+		t.Errorf("Charts sheet charts = %+v", got)
 	}
 }
 

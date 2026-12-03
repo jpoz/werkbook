@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	labelAddChart    = "Add chart"
 	labelEditChart   = "Edit chart"
 	labelRemoveChart = "Remove chart"
 )
@@ -152,14 +153,22 @@ type ChartResult struct {
 	History HistoryState `json:"history"`
 }
 
-// chartChange is one SetChart or RemoveChart of the library. The library
-// gives the data to reverse it (werkbook.ChartUndo), which is valid only in
-// strict last-in, first-out order, as the data of a structureChange.
+// AddChartResult is the result of AddChart.
+type AddChartResult struct {
+	Index   int          `json:"index"`
+	History HistoryState `json:"history"`
+}
+
+// chartChange is one AddChart, SetChart or RemoveChart of the library. The
+// library gives the data to reverse SetChart and RemoveChart
+// (werkbook.ChartUndo), which is valid only in strict last-in, first-out
+// order, as the data of a structureChange.
 type chartChange struct {
 	sheet  string
 	index  int
+	add    bool
 	remove bool
-	chart  werkbook.Chart // the new settings of a chart that is not removed
+	chart  werkbook.Chart // the new settings of a chart that is added or edited
 	undo   *werkbook.ChartUndo
 }
 
@@ -172,6 +181,13 @@ func (c *chartChange) run(s *Session) error {
 	sh := s.file.Sheet(c.sheet)
 	if sh == nil {
 		return fmt.Errorf("sheet %q not found", c.sheet)
+	}
+	if c.add {
+		if err := sh.AddChart(c.chart); err != nil {
+			return err
+		}
+		c.index = len(sh.Charts()) - 1
+		return nil
 	}
 	var (
 		u   *werkbook.ChartUndo
@@ -193,6 +209,14 @@ func (c *chartChange) apply(s *Session, redo bool) error {
 	if redo {
 		return c.run(s)
 	}
+	if c.add {
+		sh := s.file.Sheet(c.sheet)
+		if sh == nil {
+			return fmt.Errorf("sheet %q not found", c.sheet)
+		}
+		_, err := sh.RemoveChart(c.index)
+		return err
+	}
 	if c.undo == nil {
 		return fmt.Errorf("internal error: no undo data for the chart of sheet %q", c.sheet)
 	}
@@ -202,7 +226,7 @@ func (c *chartChange) apply(s *Session, redo bool) error {
 }
 
 // chartFromSpec returns the library chart for spec. cur is the chart that
-// spec replaces.
+// spec replaces, or the zero value for a new chart.
 func chartFromSpec(spec ChartSpec, cur werkbook.Chart) (werkbook.Chart, error) {
 	out := werkbook.Chart{
 		Type:       werkbook.ChartType(spec.Type),
@@ -221,9 +245,9 @@ func chartFromSpec(spec ChartSpec, cur werkbook.Chart) (werkbook.Chart, error) {
 	default:
 		return out, fmt.Errorf("unknown legend position %q", spec.Legend)
 	}
-	// The anchor of the chart stays as text when the cell is the same: a
-	// chart of a file can have an anchor that Charts reports as A1.
-	if col, row := chartAnchorCell(cur.Anchor); spec.Col != col || spec.Row != row {
+	// The anchor of an existing chart stays as text when the cell is the
+	// same: a chart of a file can have an anchor that Charts reports as A1.
+	if col, row := chartAnchorCell(cur.Anchor); cur.Anchor == "" || spec.Col != col || spec.Row != row {
 		anchor, err := werkbook.CoordinatesToCellName(spec.Col, spec.Row)
 		if err != nil {
 			return out, fmt.Errorf("chart anchor: %w", err)
@@ -254,6 +278,31 @@ func (s *Session) chartAt(sheet string, index int) (*werkbook.Sheet, werkbook.Ch
 		return nil, werkbook.Chart{}, fmt.Errorf("chart index %d out of range [0, %d)", index, len(charts))
 	}
 	return sh, charts[index], nil
+}
+
+// AddChart puts a new chart with the settings of spec on a sheet, as one
+// undo step, and returns its index.
+func (s *Session) AddChart(sheet string, spec ChartSpec) (AddChartResult, error) {
+	if _, err := s.sheet(sheet); err != nil {
+		return AddChartResult{}, err
+	}
+	want, err := chartFromSpec(spec, werkbook.Chart{})
+	if err != nil {
+		return AddChartResult{}, err
+	}
+	change := &chartChange{sheet: sheet, add: true, chart: want}
+	err = s.mutate(labelAddChart, func(rec *recorder) error {
+		rec.setSheet(sheet)
+		if err := change.run(s); err != nil {
+			return err
+		}
+		rec.other = append(rec.other, change)
+		return nil
+	})
+	if err != nil {
+		return AddChartResult{}, err
+	}
+	return AddChartResult{Index: change.index, History: s.historyOfLastMutation()}, nil
 }
 
 // SetChart gives the chart at index of the charts of a sheet the settings

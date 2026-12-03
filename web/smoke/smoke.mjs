@@ -817,6 +817,56 @@ function checksCharts(wb) {
     ok(wb.open(ok(wb.save()).data));
     assert.deepEqual(ok(wb.charts("Charts")).charts, moved);
   });
+
+  check("addChart creates a chart with default size, undo/redo, and save/open", () => {
+    ok(wb.newWorkbook());
+    ok(wb.setCells("Sheet1", [
+      { row: 1, col: 1, input: "Month" }, { row: 1, col: 2, input: "Sales" },
+      { row: 2, col: 1, input: "Jan" }, { row: 2, col: 2, input: "10" },
+      { row: 3, col: 1, input: "Feb" }, { row: 3, col: 2, input: "25" },
+    ]));
+    const spec = {
+      type: "column", title: "Sales", xAxisTitle: "", yAxisTitle: "", legend: "none",
+      row: 1, col: 4, width: 0, height: 0,
+      series: [{ name: "", nameRef: "B1", categoriesRef: "A2:A3", valuesRef: "B2:B3" }],
+    };
+    const r = ok(wb.addChart("Sheet1", spec));
+    assert.equal(r.index, 0);
+    assertHistory(r.history);
+    assert.equal(r.history.undoLabel, "Add chart");
+    const created = ok(wb.charts("Sheet1")).charts;
+    assert.equal(created.length, 1);
+    assert.deepEqual([created[0].type, created[0].title, created[0].fixed, created[0].row, created[0].col, created[0].width, created[0].height],
+      ["column", "Sales", false, 1, 4, 480, 288]);
+    assert.deepEqual(created[0].series[0].values, [10, 25]);
+
+    const u = ok(wb.undo());
+    assert.deepEqual([u.label, u.sheet, u.select], ["Add chart", "Sheet1", null]);
+    assert.deepEqual(ok(wb.charts("Sheet1")).charts, []);
+    ok(wb.redo());
+    assert.deepEqual(ok(wb.charts("Sheet1")).charts, created);
+
+    // Save and reopen makes the sheet have a passthrough drawing; adding a second chart works too.
+    ok(wb.open(ok(wb.save()).data));
+    const r2 = ok(wb.addChart("Sheet1", { ...spec, type: "line", title: "Trend", row: 16, col: 4 }));
+    assert.equal(r2.index, 1);
+    const both = ok(wb.charts("Sheet1")).charts;
+    assert.equal(both.length, 2);
+    assert.equal(both[0].fixed, true);
+    assert.equal(both[1].fixed, false);
+    assert.equal(both[1].title, "Trend");
+    ok(wb.open(ok(wb.save()).data));
+    assert.deepEqual(ok(wb.charts("Sheet1")).charts.map((c) => [c.title, c.type]), [["Sales", "column"], ["Trend", "line"]]);
+
+    // Errors leave charts and history unchanged.
+    const depth = ok(wb.history()).history.depth;
+    fails(wb.addChart("Nope", spec), /not found/);
+    fails(wb.addChart("Sheet1", { ...spec, type: "radar" }));
+    fails(wb.addChart("Sheet1", { ...spec, index: 0 }), /unknown field/);
+    fails(wb.addChart("Sheet1", { ...spec, series: [] }), /series/);
+    fails(wb.addChart("Sheet1"), /chart/);
+    assert.equal(ok(wb.history()).history.depth, depth);
+  });
 }
 
 function checksM4(wb) {

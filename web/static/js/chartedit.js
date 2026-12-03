@@ -1,6 +1,11 @@
-// Chart editing. A click on a chart selects it and opens the panel
-// #chart-panel with its settings. A change of a field is one setChart call
-// and one undo step. Delete (or the button of the panel) removes the chart.
+// Chart creation and editing. The "Chart" button in #tb-data (and the
+// "Insert ... chart" commands in the command panel) makes a new chart from
+// the current selection (or its data region) with one addChart call and one
+// undo step, then selects it and opens #chart-panel with its settings.
+//
+// A click on a chart selects it and opens the panel #chart-panel with its
+// settings. A change of a field is one setChart call and one undo step.
+// Delete (or the button of the panel) removes the chart.
 //
 // The mouse moves the selected chart and changes its size: a drag of the
 // chart moves it, and a drag of one of the eight handles of its border
@@ -12,12 +17,13 @@
 // The engine decides what can change: a chart of an opened file (fixed) keeps
 // its type and the number of its series, so those controls are disabled for
 // it.
-//
-// Limit of this stage: the editor does not make new charts.
 
-import { el, S, on, mutate, registerKey, showStatus, parseRef, addrOf, clamp, MAX_ROWS, MAX_COLS, HEADER_H } from './core.js';
-import { registerGridMouseDown } from './grid.js';
-import { engineHas } from './ui.js';
+import {
+  el, S, on, rawCall, mutate, registerKey, registerCommands, showStatus,
+  parseRef, addrOf, clamp, MAX_ROWS, MAX_COLS, HEADER_H,
+} from './core.js';
+import { registerGridMouseDown, selRange, isSingleSelection, usedClamp } from './grid.js';
+import { engineHas, toolButton } from './ui.js';
 import { drawChart } from './charts.js';
 
 const TYPES = [
@@ -38,6 +44,9 @@ const MIN_SIZE = 80; // pixels
 const MAX_SIZE = 4000;
 const PANEL_GAP = 8;
 const DRAG_START = 3; // pixels that the pointer moves before a drag starts
+const MAX_INFERRED_SERIES = 20;
+const SAMPLE_ROWS = 50;
+const SAMPLE_COLS = 25;
 // The handles of the border, by the edges that they move.
 const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 const CURSORS = {
@@ -67,8 +76,12 @@ let drag = null;
 // placeAfterDraw is true after a drag that changed the chart: the panel
 // gets its side again when the chart is drawn at its new place.
 let placeAfterDraw = false;
+// pendingSelect is { sheet, index } right after addChart: onCharts selects
+// the new chart as soon as charts.js draws it.
+let pendingSelect = null;
 
 const usable = () => S.state === 'editor' && Boolean(S.sheet) && engineHas('setChart') && engineHas('removeChart');
+const canAdd = () => S.state === 'editor' && Boolean(S.sheet) && !S.edit && engineHas('addChart');
 const layer = () => document.getElementById('chart-layer');
 const chartAt = (index) => charts.find((c) => c && c.index === index) || null;
 const selectionKey = () => `${S.anchor.row},${S.anchor.col},${S.focus.row},${S.focus.col}`;
@@ -363,6 +376,212 @@ function removeSelected() {
   el.grid.focus({ preventScroll: true });
 }
 
+// ----------------------------------------------------------------------- add
+
+const rangeRef = (r1, c1, r2, c2) => (r1 === r2 && c1 === c2 ? addrOf(r1, c1) : `${addrOf(r1, c1)}:${addrOf(r2, c2)}`);
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+const isText = (v) => typeof v === 'string' && v.trim() !== '';
+
+// chartSourceRange returns the cell range for a new chart: the clamped
+// selection for a multi-cell selection, or the data region around the active
+// cell for a single-cell selection.
+function chartSourceRange() {
+  if (isSingleSelection()) {
+    if (engineHas('currentRegion')) {
+      const res = rawCall('currentRegion', [S.sheet, S.anchor.row, S.anchor.col]);
+      if (res.ok && res.range) {
+        return { r1: res.range.row1, c1: res.range.col1, r2: res.range.row2, c2: res.range.col2 };
+      }
+    }
+    return { r1: S.anchor.row, c1: S.anchor.col, r2: S.anchor.row, c2: S.anchor.col };
+  }
+  const clamped = usedClamp(selRange());
+  if (clamped) return clamped;
+  return { r1: S.anchor.row, c1: S.anchor.col, r2: S.anchor.row, c2: S.anchor.col };
+}
+
+// readSample reads a bounded top-left window of cell values from R so header
+// and category detection never pulls a huge range across the WASM boundary.
+function readSample(R) {
+  if (!engineHas('getValues')) return null;
+  const r2 = Math.min(R.r2, R.r1 + SAMPLE_ROWS - 1);
+  const c2 = Math.min(R.c2, R.c1 + SAMPLE_COLS - 1);
+  const res = rawCall('getValues', [S.sheet, R.r1, R.c1, r2, c2]);
+  return res.ok && Array.isArray(res.values) ? res.values : null;
+}
+
+// inferChart builds the series, title and axis titles of a new chart of kind
+// type from the range R and its sampled values.
+function inferChart(R, sample, type) {
+  const rows = R.r2 - R.r1 + 1;
+  const cols = R.c2 - R.c1 + 1;
+  const sRows = sample ? sample.length : 0;
+  const sCols = sRows && Array.isArray(sample[0]) ? sample[0].length : 0;
+
+  const rowHas = (ri, cStart, pred) => {
+    if (ri >= sRows) return false;
+    for (let c = cStart; c < sCols; c += 1) if (pred(sample[ri][c])) return true;
+    return false;
+  };
+  const colHas = (ci, rStart, pred) => {
+    if (ci >= sCols) return false;
+    for (let r = rStart; r < sRows; r += 1) if (pred(sample[r][ci])) return true;
+    return false;
+  };
+  const bodyHas = (rStart, cStart, pred) => {
+    for (let r = rStart; r < sRows; r += 1) {
+      for (let c = cStart; c < sCols; c += 1) if (pred(sample[r][c])) return true;
+    }
+    return false;
+  };
+
+  let title = '';
+  let xAxisTitle = '';
+  let yAxisTitle = '';
+  let series = [];
+  let emptyCell = false;
+
+  if (rows === 1 && cols === 1) {
+    emptyCell = !sample || sample[0][0] === null || sample[0][0] === '';
+    series.push({ name: '', nameRef: '', categoriesRef: '', valuesRef: addrOf(R.r1, R.c1) });
+  } else if (cols === 1) {
+    const hasHeader = Boolean(sample && isText(sample[0][0]) && colHas(0, 1, isNum));
+    if (hasHeader) {
+      title = sample[0][0].trim();
+      series.push({ name: '', nameRef: addrOf(R.r1, R.c1), categoriesRef: '', valuesRef: rangeRef(R.r1 + 1, R.c1, R.r2, R.c1) });
+    } else {
+      series.push({ name: '', nameRef: '', categoriesRef: '', valuesRef: rangeRef(R.r1, R.c1, R.r2, R.c1) });
+    }
+  } else if (rows === 1) {
+    const hasHeader = Boolean(sample && isText(sample[0][0]) && rowHas(0, 1, isNum));
+    if (hasHeader) {
+      title = sample[0][0].trim();
+      series.push({ name: '', nameRef: addrOf(R.r1, R.c1), categoriesRef: '', valuesRef: rangeRef(R.r1, R.c1 + 1, R.r1, R.c2) });
+    } else {
+      series.push({ name: '', nameRef: '', categoriesRef: '', valuesRef: rangeRef(R.r1, R.c1, R.r1, R.c2) });
+    }
+  } else if (sample && cols > rows && rowHas(0, 1, isText) && !rowHas(0, 1, isNum) && colHas(0, 1, isText) && !colHas(0, 1, isNum) && bodyHas(1, 1, isNum)) {
+    // Wide table with categories across the top row and series names in the first column.
+    const categoriesRef = rangeRef(R.r1, R.c1 + 1, R.r1, R.c2);
+    const lastRow = Math.min(R.r2, R.r1 + MAX_INFERRED_SERIES);
+    for (let r = R.r1 + 1; r <= lastRow; r += 1) {
+      series.push({ name: '', nameRef: addrOf(r, R.c1), categoriesRef, valuesRef: rangeRef(r, R.c1 + 1, r, R.c2) });
+    }
+    if (series.length === 1 && isText(sample[1][0])) title = sample[1][0].trim();
+  } else if (sample && cols > rows && rowHas(0, 0, isText) && !rowHas(0, 0, isNum) && !colHas(0, 1, isText) && bodyHas(1, 0, isNum)) {
+    // Wide table with categories across the top row and numeric series below.
+    const categoriesRef = rangeRef(R.r1, R.c1, R.r1, R.c2);
+    const lastRow = Math.min(R.r2, R.r1 + MAX_INFERRED_SERIES);
+    for (let r = R.r1 + 1; r <= lastRow; r += 1) {
+      series.push({ name: '', nameRef: '', categoriesRef, valuesRef: rangeRef(r, R.c1, r, R.c2) });
+    }
+  } else {
+    // Column-oriented table (the common layout).
+    const hasHeader = Boolean(sample && rowHas(0, 0, isText) && !rowHas(0, 0, isNum) && bodyHas(1, 0, isNum));
+    const rStart = hasHeader ? 1 : 0;
+    const dataR1 = R.r1 + rStart;
+    const hasCategories = type === 'scatter'
+      ? true
+      : Boolean(sample && colHas(0, rStart, isText) && !colHas(0, rStart, isNum) && bodyHas(rStart, 1, isNum));
+    const cStart = hasCategories ? 1 : 0;
+    const categoriesRef = hasCategories ? rangeRef(dataR1, R.c1, R.r2, R.c1) : '';
+    const lastCol = Math.min(R.c2, R.c1 + cStart + MAX_INFERRED_SERIES - 1);
+    for (let c = R.c1 + cStart; c <= lastCol; c += 1) {
+      series.push({ name: '', nameRef: hasHeader ? addrOf(R.r1, c) : '', categoriesRef, valuesRef: rangeRef(dataR1, c, R.r2, c) });
+    }
+    if (series.length === 1 && hasHeader && sample && cStart < sCols && isText(sample[0][cStart])) {
+      title = sample[0][cStart].trim();
+    }
+    if (type === 'scatter' && hasHeader && sample) {
+      if (isText(sample[0][0])) xAxisTitle = sample[0][0].trim();
+      if (series.length === 1 && sCols > 1 && isText(sample[0][1])) yAxisTitle = sample[0][1].trim();
+    }
+  }
+
+  if (type === 'pie' && series.length > 1) {
+    series = series.slice(0, 1);
+    if (!title && sample && series[0].nameRef) {
+      const ref = parseRef(series[0].nameRef);
+      if (ref) {
+        const sr = ref.row1 - R.r1;
+        const sc = ref.col1 - R.c1;
+        if (sr >= 0 && sr < sRows && sc >= 0 && sc < sCols && isText(sample[sr][sc])) {
+          title = sample[sr][sc].trim();
+        }
+      }
+    }
+  }
+  const legend = type === 'pie' || series.length > 1 ? 'right' : 'none';
+  return { title, xAxisTitle, yAxisTitle, legend, series, emptyCell };
+}
+
+// pickAnchor chooses the top left cell for a new chart: to the right of the
+// data range with one blank column (or below when near the right edge), and
+// staggered so two new charts do not stack on the exact same cell.
+function pickAnchor(R, emptyCell) {
+  let row = R.r1;
+  let col = R.c1;
+  if (!emptyCell) {
+    if (R.c2 + 2 <= MAX_COLS) {
+      col = R.c2 + 2;
+    } else {
+      row = Math.min(R.r2 + 2, MAX_ROWS);
+      col = R.c1;
+    }
+  }
+  for (let tries = 0; tries < 25; tries += 1) {
+    if (!charts.some((c) => c.row === row && c.col === col)) break;
+    row = Math.min(row + 2, MAX_ROWS);
+    col = Math.min(col + 1, MAX_COLS);
+  }
+  return { row, col };
+}
+
+function scrollChartIntoView(chart) {
+  const box = boxOf(chart);
+  const viewW = Math.max(0, el.grid.clientWidth - S.rw);
+  const viewH = Math.max(0, el.grid.clientHeight - HEADER_H);
+  const margin = 16;
+  if (box.left < el.grid.scrollLeft) {
+    el.grid.scrollLeft = Math.max(0, box.left - margin);
+  } else if (box.left + box.width > el.grid.scrollLeft + viewW) {
+    el.grid.scrollLeft = Math.max(0, Math.min(box.left - margin, box.left + box.width - viewW + margin));
+  }
+  if (box.top < el.grid.scrollTop) {
+    el.grid.scrollTop = Math.max(0, box.top - margin);
+  } else if (box.top + box.height > el.grid.scrollTop + viewH) {
+    el.grid.scrollTop = Math.max(0, Math.min(box.top - margin, box.top + box.height - viewH + margin));
+  }
+}
+
+function insertChart(type = 'column') {
+  if (!canAdd()) return;
+  deselect();
+  const R = chartSourceRange();
+  const sample = readSample(R);
+  const inferred = inferChart(R, sample, type);
+  const anchor = pickAnchor(R, inferred.emptyCell);
+  const spec = {
+    type,
+    title: inferred.title,
+    xAxisTitle: inferred.xAxisTitle,
+    yAxisTitle: inferred.yAxisTitle,
+    legend: inferred.legend,
+    row: anchor.row,
+    col: anchor.col,
+    width: 0,
+    height: 0,
+    series: inferred.series,
+  };
+  const res = mutate('addChart', S.sheet, spec);
+  if (!res.ok) return;
+  if (Number.isInteger(res.index)) pendingSelect = { sheet: S.sheet, index: res.index };
+}
+
+function refreshAddButton() {
+  if (C.addChart) C.addChart.disabled = !canAdd();
+}
+
 // ----------------------------------------------------------------- selection
 
 // mark shows the selection: the border of the selected chart and the box
@@ -437,6 +656,7 @@ function select(index) {
 
 // drop ends the selection with no write.
 function drop() {
+  pendingSelect = null;
   cancelDrag();
   if (!selected) return;
   selected = null;
@@ -456,6 +676,17 @@ function onCharts(list) {
   charts = Array.isArray(list) ? list : [];
   const node = layer();
   if (node) node.classList.toggle('editable', usable() && charts.length > 0);
+  if (pendingSelect) {
+    const target = pendingSelect;
+    pendingSelect = null;
+    const created = target.sheet === S.sheet ? chartAt(target.index) : null;
+    if (created && usable()) {
+      scrollChartIntoView(created);
+      select(target.index);
+      el.grid.focus({ preventScroll: true });
+      return;
+    }
+  }
   if (!selected) return;
   // An undo or a redo can add or remove a chart: the index is then the
   // index of a different chart.
@@ -681,6 +912,15 @@ function onDragKey(e) {
 function build() {
   const panel = el.chartPanel;
   if (!panel) return false;
+  if (el.tbData) {
+    C.addChart = toolButton(el.tbData, {
+      id: 'chart-add',
+      label: 'Chart',
+      title: 'Insert a chart from the selection',
+      ariaLabel: 'Insert chart',
+      onClick: () => insertChart('column'),
+    });
+  }
   panel.setAttribute('role', 'region');
   panel.setAttribute('aria-label', 'Chart settings');
 
@@ -754,9 +994,18 @@ function build() {
 export function init() {
   built = build();
   if (!built) return;
+  refreshAddButton();
   on('charts', onCharts);
-  on('workbook', drop);
-  on('edit:start', deselect);
+  on('workbook', () => {
+    drop();
+    refreshAddButton();
+  });
+  on('sheet', refreshAddButton);
+  on('edit:start', () => {
+    deselect();
+    refreshAddButton();
+  });
+  on('edit:end', refreshAddButton);
   // A move of the cell selection (the arrow keys, the name box, an undo
   // that selects its range) ends the selection of the chart.
   on('selection', () => {
@@ -777,4 +1026,47 @@ export function init() {
   registerKey('grid', { key: 'Delete' }, whenSelected(removeSelected));
   registerKey('grid', { key: 'Backspace' }, whenSelected(removeSelected));
   registerKey('grid', { key: 'Escape' }, whenSelected(deselect));
+
+  registerCommands([
+    {
+      id: 'chart-add-column',
+      title: 'Insert column chart',
+      group: 'Data',
+      keywords: 'add new chart graph plot column',
+      enabled: canAdd,
+      run: () => insertChart('column'),
+    },
+    {
+      id: 'chart-add-bar',
+      title: 'Insert bar chart',
+      group: 'Data',
+      keywords: 'add new chart graph plot horizontal',
+      enabled: canAdd,
+      run: () => insertChart('bar'),
+    },
+    {
+      id: 'chart-add-line',
+      title: 'Insert line chart',
+      group: 'Data',
+      keywords: 'add new chart graph plot trend',
+      enabled: canAdd,
+      run: () => insertChart('line'),
+    },
+    {
+      id: 'chart-add-pie',
+      title: 'Insert pie chart',
+      group: 'Data',
+      keywords: 'add new chart graph plot slice share',
+      enabled: canAdd,
+      run: () => insertChart('pie'),
+    },
+    {
+      id: 'chart-add-scatter',
+      title: 'Insert scatter chart',
+      group: 'Data',
+      keywords: 'add new chart graph plot xy points',
+      enabled: canAdd,
+      run: () => insertChart('scatter'),
+    },
+  ]);
 }

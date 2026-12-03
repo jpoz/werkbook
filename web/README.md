@@ -236,7 +236,7 @@ the tables of this section show the final form.
 | --- | --- | --- |
 | Workbook | `version`, `newWorkbook`, `open`, `openExample`, `examples`, `save`, `sheets`, `addSheet`, `renameSheet`, `deleteSheet` | This section, "Examples" |
 | Read | `getRange`, `getValues`, `sheetMeta`, `charts` | This section, "Charts", "Spill references" |
-| Charts | `setChart`, `removeChart` | "Charts" |
+| Charts | `addChart`, `setChart`, `removeChart` | "Charts" |
 | Edit cells | `setCell`, `setCells`, `clearRange`, `fill`, `copy`, `paste` | This section, milestone 1 |
 | History | `history`, `undo`, `redo` | Milestone 1 |
 | Formula editor | `functions`, `formulaContext`, `cycleRef` | Milestone 2 |
@@ -889,8 +889,8 @@ type FindOptions = {
 
 ## Contract additions: charts
 
-The editor shows the charts of a sheet, changes their settings, moves them,
-changes their size and removes them. It does not make new charts.
+The editor shows the charts of a sheet, makes new charts, changes their
+settings, moves them, changes their size and removes them.
 
 ```ts
 type Chart = {
@@ -927,9 +927,9 @@ type ChartSeries = {
   values: (number | null)[];   // null = the cell has no number
 };
 
-// The settings of a chart for setChart. The fields have the meaning of the
-// fields of Chart with the same name. All fields are necessary: setChart
-// replaces the settings, it does not merge them.
+// The settings of a chart for addChart and setChart. The fields have the
+// meaning of the fields of Chart with the same name. All fields are
+// necessary: setChart replaces the settings, it does not merge them.
 type ChartSpec = {
   type: string;
   title: string;
@@ -954,12 +954,20 @@ type ChartSeriesSpec = {
 | Function | Result fields |
 | --- | --- |
 | `charts(sheet)` | `charts: Chart[]` (`[]` for a sheet with no chart) |
+| `addChart(sheet, chart: ChartSpec)` | `index: number`, `history: HistoryState` |
 | `setChart(sheet, index, chart: ChartSpec)` | `history: HistoryState` |
 | `removeChart(sheet, index)` | `history: HistoryState` |
 
 - The data is the current data of the cells, so a chart follows each write,
   undo and redo. The UI reads `charts()` after each successful mutation and
   each change of the sheet on screen.
+- `addChart` puts a new chart with the settings of `chart` on the sheet as
+  one undo step with the label `Add chart`, and returns its 0-based `index`.
+  It works on empty sheets and on sheets of an opened file that already have
+  a drawing part. A newly added chart has `fixed: false` until the workbook
+  is saved and opened again. `width: 0` or `height: 0` gives the default
+  size (480 x 288). An object with a field that is not in `ChartSpec` fails,
+  and a call that fails adds no chart and makes no undo step.
 - A series whose reference is not one row or one column of cells of the
   workbook (a multi-level category range, a defined name, another workbook)
   gives the values that the file has cached.

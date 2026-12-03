@@ -574,3 +574,169 @@ func TestChartsOfAFileGiveNoStructureWarning(t *testing.T) {
 		t.Errorf("warnings of a sheet with a chart = %v, want none", meta.Warnings)
 	}
 }
+
+func TestAddChartOnBlankSheet(t *testing.T) {
+	s := NewSession()
+	s.New()
+	for _, edit := range []Edit{
+		{Row: 1, Col: 1, Input: "Month"}, {Row: 1, Col: 2, Input: "Sales"},
+		{Row: 2, Col: 1, Input: "Jan"}, {Row: 2, Col: 2, Input: "10"},
+		{Row: 3, Col: 1, Input: "Feb"}, {Row: 3, Col: 2, Input: "20"},
+	} {
+		if err := s.SetCell("Sheet1", edit.Row, edit.Col, edit.Input); err != nil {
+			t.Fatalf("SetCell: %v", err)
+		}
+	}
+
+	// Default size (0, 0 -> 480x288) and anchor at A1 (1, 1).
+	spec := ChartSpec{
+		Type: "column", Title: "Monthly Sales", Legend: "none",
+		Row: 1, Col: 1, Width: 0, Height: 0,
+		Series: []ChartSeriesSpec{{NameRef: "B1", CategoriesRef: "A2:A3", ValuesRef: "B2:B3"}},
+	}
+	res, err := s.AddChart("Sheet1", spec)
+	if err != nil {
+		t.Fatalf("AddChart: %v", err)
+	}
+	if res.Index != 0 || !res.History.CanUndo || res.History.UndoLabel != "Add chart" {
+		t.Fatalf("AddChart result = %+v", res)
+	}
+	got := chartsOf(t, s, "Sheet1")
+	if len(got) != 1 || got[0].Fixed || got[0].Row != 1 || got[0].Col != 1 ||
+		got[0].Width != 480 || got[0].Height != 288 || got[0].Title != "Monthly Sales" ||
+		got[0].Series[0].ValuesRef != "Sheet1!$B$2:$B$3" || *got[0].Series[0].Values[1] != 20 {
+		t.Fatalf("charts after AddChart = %+v", got)
+	}
+	addedJSON := chartsJSON(t, s, "Sheet1")
+
+	// Undo removes the chart; redo puts it back.
+	hr, err := s.Undo()
+	if err != nil {
+		t.Fatalf("Undo: %v", err)
+	}
+	if hr.Label != "Add chart" || hr.Sheet != "Sheet1" || hr.Select != nil {
+		t.Errorf("Undo result = %+v", hr)
+	}
+	if len(chartsOf(t, s, "Sheet1")) != 0 {
+		t.Fatalf("charts after undo = %+v, want empty", chartsOf(t, s, "Sheet1"))
+	}
+	if _, err := s.Redo(); err != nil {
+		t.Fatalf("Redo: %v", err)
+	}
+	if got := chartsJSON(t, s, "Sheet1"); got != addedJSON {
+		t.Errorf("charts after redo:\n got %s\nwant %s", got, addedJSON)
+	}
+
+	// Save and reopen preserves the chart.
+	data, err := s.Save()
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reopened := NewSession()
+	if _, err := reopened.Open(data); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	rgot := chartsOf(t, reopened, "Sheet1")
+	if len(rgot) != 1 || rgot[0].Title != "Monthly Sales" || rgot[0].Width != 480 || rgot[0].Height != 288 {
+		t.Errorf("reopened charts = %+v", rgot)
+	}
+}
+
+func TestAddChartOnSheetWithExistingFileChart(t *testing.T) {
+	s := chartSession(t, werkbook.Chart{
+		Type: werkbook.ChartColumn, Title: "Existing", Anchor: "D2", Width: 300, Height: 200,
+		Series: []werkbook.ChartSeries{{NameRef: "B1", Categories: "A2:A4", Values: "B2:B4"}},
+	})
+	before := chartsJSON(t, s, "Sheet1")
+
+	spec := ChartSpec{
+		Type: "line", Title: "Added", Legend: "bottom",
+		Row: 14, Col: 4, Width: 360, Height: 220,
+		Series: []ChartSeriesSpec{{Name: "Trend", CategoriesRef: "A2:A4", ValuesRef: "B2:B4"}},
+	}
+	res, err := s.AddChart("Sheet1", spec)
+	if err != nil {
+		t.Fatalf("AddChart: %v", err)
+	}
+	if res.Index != 1 {
+		t.Fatalf("AddChart index = %d, want 1", res.Index)
+	}
+	got := chartsOf(t, s, "Sheet1")
+	if len(got) != 2 || !got[0].Fixed || got[1].Fixed || got[1].Index != 1 || got[1].Title != "Added" {
+		t.Fatalf("charts = %+v", got)
+	}
+
+	// Newly added chart can change type; then InsertRows shifts both charts;
+	// undoing all three steps restores the exact original state.
+	editSpec := specOf(got[1])
+	editSpec.Type = "pie"
+	if _, err := s.SetChart("Sheet1", 1, editSpec); err != nil {
+		t.Fatalf("SetChart on newly added chart: %v", err)
+	}
+	if _, err := s.InsertRows("Sheet1", 1, 2); err != nil {
+		t.Fatalf("InsertRows: %v", err)
+	}
+	shifted := chartsOf(t, s, "Sheet1")
+	if shifted[0].Row != 4 || shifted[1].Row != 16 || shifted[1].Type != "pie" {
+		t.Fatalf("charts after InsertRows = %+v", shifted)
+	}
+
+	// Save & reopen keeps both charts.
+	data, err := s.Save()
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reopened := NewSession()
+	if _, err := reopened.Open(data); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if rgot := chartsOf(t, reopened, "Sheet1"); len(rgot) != 2 || rgot[0].Title != "Existing" || rgot[1].Title != "Added" || rgot[1].Type != "pie" {
+		t.Fatalf("reopened charts = %+v", rgot)
+	}
+
+	for i := 0; i < 3; i++ {
+		if _, err := s.Undo(); err != nil {
+			t.Fatalf("Undo %d: %v", i+1, err)
+		}
+	}
+	if got := chartsJSON(t, s, "Sheet1"); got != before {
+		t.Errorf("charts after all undos:\n got %s\nwant %s", got, before)
+	}
+}
+
+func TestAddChartErrors(t *testing.T) {
+	s := NewSession()
+	s.New()
+	valid := ChartSpec{
+		Type: "column", Legend: "right", Row: 1, Col: 3, Width: 0, Height: 0,
+		Series: []ChartSeriesSpec{{ValuesRef: "A1:A3"}},
+	}
+	bad := map[string]func(*ChartSpec){
+		"type":      func(c *ChartSpec) { c.Type = "radar" },
+		"legend":    func(c *ChartSpec) { c.Legend = "middle" },
+		"row":       func(c *ChartSpec) { c.Row = 0 },
+		"col":       func(c *ChartSpec) { c.Col = 0 },
+		"neg width": func(c *ChartSpec) { c.Width = -10 },
+		"no series": func(c *ChartSpec) { c.Series = nil },
+		"no values": func(c *ChartSpec) { c.Series[0].ValuesRef = "" },
+		"pie two": func(c *ChartSpec) {
+			c.Type = "pie"
+			c.Series = []ChartSeriesSpec{{ValuesRef: "A1:A3"}, {ValuesRef: "B1:B3"}}
+		},
+		"bad sheet": func(c *ChartSpec) { c.Series[0].ValuesRef = "Nope!A1:A3" },
+	}
+	for name, mutateSpec := range bad {
+		spec := valid
+		spec.Series = append([]ChartSeriesSpec(nil), valid.Series...)
+		mutateSpec(&spec)
+		if _, err := s.AddChart("Sheet1", spec); err == nil {
+			t.Errorf("AddChart with bad %s: no error", name)
+		}
+	}
+	if _, err := s.AddChart("Nope", valid); err == nil {
+		t.Error("AddChart on missing sheet: no error")
+	}
+	if s.History().CanUndo || len(chartsOf(t, s, "Sheet1")) != 0 {
+		t.Error("failed AddChart changed charts or history")
+	}
+}
