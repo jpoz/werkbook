@@ -145,13 +145,17 @@ func (c *sheetChart) clone() *sheetChart {
 	return &out
 }
 
-// allCharts returns the charts of the sheet: the charts that AddChart put
-// on it, or the charts of the drawing part of an opened file.
+// allCharts returns the charts of the sheet: the charts of the drawing part
+// of an opened file, followed by the charts that AddChart put on it.
 func (s *Sheet) allCharts() []*sheetChart {
-	if len(s.charts) > 0 {
+	file := s.loadFileCharts()
+	if len(s.charts) == 0 {
+		return file
+	}
+	if len(file) == 0 {
 		return s.charts
 	}
-	return s.loadFileCharts()
+	return append(append([]*sheetChart(nil), file...), s.charts...)
 }
 
 // Charts returns the charts of the sheet: the charts that AddChart put on
@@ -400,10 +404,10 @@ func chartLegendFromPos(pos string) ChartLegend {
 // The series references follow the cells in InsertRows, DeleteRows,
 // InsertCols and DeleteCols, and follow a sheet in SetSheetName.
 //
-// It returns ErrSheetHasDrawing for a sheet of an opened file that has a
-// drawing part.
+// It returns ErrSheetHasDrawing when the sheet has a drawing reference whose
+// drawing part is missing or cannot be read.
 func (s *Sheet) AddChart(c Chart) error {
-	if s.hasPassthroughDrawing() {
+	if s.hasPassthroughDrawing() && !ooxml.CanAddSheetChart(s.extraRels, s.file.opaqueEntries) {
 		return fmt.Errorf("add chart to sheet %q: %w", s.name, ErrSheetHasDrawing)
 	}
 	norm, err := s.normalizeChart(c)
@@ -657,7 +661,7 @@ func eachChartRef(charts []*sheetChart, seen map[*ooxml.ChartPart]bool, fn func(
 func (f *File) renameSheetInCharts(oldName, newName string) {
 	seen := make(map[*ooxml.ChartPart]bool)
 	for _, s := range f.sheets {
-		eachChartRef(s.sheetCharts(), seen, func(ref string) string {
+		eachChartRef(s.allCharts(), seen, func(ref string) string {
 			return rewriteSheetRefsInFormula(ref, oldName, newName)
 		})
 	}
@@ -686,7 +690,7 @@ func (f *File) snapshotCharts() map[*Sheet][]*sheetChart {
 func (f *File) shiftCharts(s *Sheet, e formula.StructuralEdit) {
 	seen := make(map[*ooxml.ChartPart]bool)
 	for _, sh := range f.sheets {
-		eachChartRef(sh.sheetCharts(), seen, func(ref string) string {
+		eachChartRef(sh.allCharts(), seen, func(ref string) string {
 			out, _ := formula.ApplyStructuralEdit(ref, sh.name, e)
 			return out
 		})

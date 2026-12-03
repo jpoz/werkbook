@@ -172,14 +172,16 @@ func (s *Sheet) SetChart(index int, c Chart) (*ChartUndo, error) {
 		return nil, fmt.Errorf("chart index %d out of range [0, %d)", index, len(charts))
 	}
 	sc := charts[index]
-	u := s.newChartUndo(index, sc, false)
 	if sc.fromFile {
+		u := s.newChartUndo(index, sc, false)
 		if err := s.setFileChart(sc, c, u); err != nil {
 			return nil, err
 		}
 		u.markAfter = s.file.changes
 		return u, nil
 	}
+	localIdx := index - len(s.loadFileCharts())
+	u := s.newChartUndo(localIdx, sc, false)
 	norm, err := s.normalizeChart(c)
 	if err != nil {
 		return nil, err
@@ -188,7 +190,7 @@ func (s *Sheet) SetChart(index int, c Chart) (*ChartUndo, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.charts[index] = &sheetChart{part: part, anchor: norm.Anchor, width: norm.Width, height: norm.Height}
+	s.charts[localIdx] = &sheetChart{part: part, anchor: norm.Anchor, width: norm.Width, height: norm.Height}
 	s.file.changes++
 	u.markAfter = s.file.changes
 	return u, nil
@@ -500,13 +502,15 @@ func (s *Sheet) RemoveChart(index int) (*ChartUndo, error) {
 		return nil, fmt.Errorf("chart index %d out of range [0, %d)", index, len(charts))
 	}
 	sc := charts[index]
-	u := s.newChartUndo(index, sc, true)
 	if !sc.fromFile {
-		s.charts = slices.Delete(s.charts, index, index+1)
+		localIdx := index - len(s.loadFileCharts())
+		u := s.newChartUndo(localIdx, sc, true)
+		s.charts = slices.Delete(s.charts, localIdx, localIdx+1)
 		s.file.changes++
 		u.markAfter = s.file.changes
 		return u, nil
 	}
+	u := s.newChartUndo(index, sc, true)
 
 	f := s.file
 

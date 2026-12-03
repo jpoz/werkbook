@@ -657,12 +657,28 @@ func (f *File) buildWorkbookData() *ooxml.WorkbookData {
 		}
 		data.Tables = append(data.Tables, td.toData(sheetIdx))
 	}
+	f.writeChartParts(data.OpaqueEntries)
 	for i, s := range f.sheets {
-		for _, c := range s.charts {
-			data.Charts = append(data.Charts, c.toData(f, i))
+		if len(s.charts) == 0 {
+			continue
+		}
+		if !s.hasPassthroughDrawing() {
+			for _, c := range s.charts {
+				data.Charts = append(data.Charts, c.toData(f, i))
+			}
+			continue
+		}
+		data.OpaqueEntries, data.Sheets[i].ExtraRels = ownSheetDrawingsInData(data.Sheets, i, data.OpaqueEntries)
+		defs := make([]ooxml.ChartDef, len(s.charts))
+		for j, c := range s.charts {
+			defs[j] = c.toData(f, i)
+		}
+		if updated, err := ooxml.AddSheetCharts(data.Sheets[i].ExtraRels, data.OpaqueEntries, defs, f.date1904); err == nil {
+			data.OpaqueEntries = updated
+		} else {
+			data.Charts = append(data.Charts, defs...)
 		}
 	}
-	f.writeChartParts(data.OpaqueEntries)
 
 	return data
 }

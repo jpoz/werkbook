@@ -114,6 +114,7 @@ func main() {
 		"replaceAll": replaceAll,
 
 		// Charts.
+		"addChart":    addChart,
 		"setChart":    setChart,
 		"removeChart": removeChart,
 
@@ -276,6 +277,18 @@ func charts(s *bridge.Session, args []js.Value) (any, error) {
 		return nil, err
 	}
 	return map[string][]bridge.Chart{"charts": list}, nil
+}
+
+func addChart(s *bridge.Session, args []js.Value) (any, error) {
+	sheet, err := argString(args, 0, "sheet")
+	if err != nil {
+		return nil, err
+	}
+	var spec bridge.ChartSpec
+	if err := argJSON(args, 1, "chart", &spec); err != nil {
+		return nil, err
+	}
+	return s.AddChart(sheet, spec)
 }
 
 func setChart(s *bridge.Session, args []js.Value) (any, error) {

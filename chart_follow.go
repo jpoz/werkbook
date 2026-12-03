@@ -10,14 +10,50 @@ import (
 	"github.com/jpoz/werkbook/ooxml"
 )
 
-// sheetCharts returns the charts that AddChart put on the sheet and the
-// charts of its drawing part.
-func (s *Sheet) sheetCharts() []*sheetChart {
-	file := s.loadFileCharts()
-	if len(s.charts) == 0 {
-		return file
+// ownSheetDrawingsInData returns entries and the relationships of sheets[idx]
+// with a private copy of any drawing part that another sheet in sheets also
+// refers to. Used when building WorkbookData for save so CopySheet stays
+// isolated when new charts are appended to one sheet's passthrough drawing.
+func ownSheetDrawingsInData(sheets []ooxml.SheetData, idx int, entries []ooxml.OpaqueEntry) ([]ooxml.OpaqueEntry, []ooxml.OpaqueRel) {
+	rels := sheets[idx].ExtraRels
+	shared := func(p string) bool {
+		for j := range sheets {
+			if j == idx {
+				continue
+			}
+			for _, q := range ooxml.SheetDrawingPaths(sheets[j].ExtraRels) {
+				if strings.EqualFold(p, q) {
+					return true
+				}
+			}
+		}
+		return false
 	}
-	return append(append([]*sheetChart(nil), s.charts...), file...)
+	owned := false
+	for i, rel := range rels {
+		paths := ooxml.SheetDrawingPaths([]ooxml.OpaqueRel{rel})
+		if len(paths) == 0 || !shared(paths[0]) {
+			continue
+		}
+		src := opaqueEntryIndex(entries, paths[0])
+		if src < 0 {
+			continue
+		}
+		if !owned {
+			entries, rels, owned = slices.Clone(entries), slices.Clone(rels), true
+		}
+		dst := freeDrawingPath(entries)
+		e := entries[src]
+		e.Path = dst
+		entries = append(entries, e)
+		if r := opaqueEntryIndex(entries, drawingRelsPath(paths[0])); r >= 0 {
+			re := entries[r]
+			re.Path = drawingRelsPath(dst)
+			entries = append(entries, re)
+		}
+		rels[i].Target = "../drawings/" + path.Base(dst)
+	}
+	return entries, rels
 }
 
 // shiftSheetDrawings moves the anchors of the drawing parts of s after an
