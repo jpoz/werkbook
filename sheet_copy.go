@@ -43,6 +43,7 @@ func (f *File) CloneSheetFrom(src *Sheet, dstName string) (*Sheet, error) {
 
 	for rowNum, srcRow := range src.rows {
 		dstRow := &Row{
+			sheet:  dst,
 			num:    rowNum,
 			cells:  make(map[int]*Cell, len(srcRow.cells)),
 			height: srcRow.height,
@@ -53,6 +54,7 @@ func (f *File) CloneSheetFrom(src *Sheet, dstName string) (*Sheet, error) {
 		}
 		dst.rows[rowNum] = dstRow
 	}
+	dst.extentsValid = false
 	if len(src.spill.anchors) > 0 {
 		dst.spill.anchors = make(map[cellKey]*spillAnchorState, len(src.spill.anchors))
 		for key, state := range src.spill.anchors {

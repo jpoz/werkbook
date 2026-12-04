@@ -19,6 +19,9 @@ type Sheet struct {
 	visible       bool
 	rows          map[int]*Row
 	colWidths     map[int]float64
+	maxRow        int
+	maxCol        int
+	extentsValid  bool
 	merges        []MergeRange
 	rootAttrs     []ooxml.RawAttr
 	extraElements []ooxml.RawElement
@@ -37,11 +40,12 @@ type Sheet struct {
 
 func newSheet(name string, file *File) *Sheet {
 	return &Sheet{
-		file:      file,
-		name:      name,
-		visible:   true,
-		rows:      make(map[int]*Row),
-		colWidths: make(map[int]float64),
+		file:         file,
+		name:         name,
+		visible:      true,
+		rows:         make(map[int]*Row),
+		colWidths:    make(map[int]float64),
+		extentsValid: true,
 	}
 }
 
@@ -275,6 +279,9 @@ func (s *Sheet) SetRowHeight(row int, height float64) error {
 		r.height = 0
 		if len(r.cells) == 0 && !r.hidden {
 			delete(s.rows, row)
+			if row == s.maxRow {
+				s.extentsValid = false
+			}
 		}
 		return nil
 	}
@@ -482,8 +489,9 @@ func cellOccupiesSpillSlot(c *Cell) bool {
 func (s *Sheet) ensureRow(num int) *Row {
 	r, ok := s.rows[num]
 	if !ok {
-		r = &Row{num: num, cells: make(map[int]*Cell)}
+		r = &Row{sheet: s, num: num, cells: make(map[int]*Cell)}
 		s.rows[num] = r
+		s.maxRow = max(s.maxRow, num)
 	}
 	return r
 }
@@ -493,6 +501,9 @@ func (r *Row) ensureCell(col int) *Cell {
 	if !ok {
 		c = &Cell{col: col}
 		r.cells[col] = c
+		if r.sheet != nil {
+			r.sheet.maxCol = max(r.sheet.maxCol, col)
+		}
 	}
 	return c
 }
@@ -520,33 +531,34 @@ func (s *Sheet) Rows() iter.Seq[*Row] {
 
 // MaxRow returns the highest 1-based row number with data, or 0 if empty.
 func (s *Sheet) MaxRow() int {
-	max := 0
-	for n := range s.rows {
-		if n > max {
-			max = n
-		}
-	}
-	return max
+	s.refreshStoredExtents()
+	return s.maxRow
 }
 
 // MaxCol returns the highest 1-based column number with data across all rows, or 0 if empty.
 func (s *Sheet) MaxCol() int {
-	max := 0
-	for _, r := range s.rows {
+	s.refreshStoredExtents()
+	return s.maxCol
+}
+
+func (s *Sheet) refreshStoredExtents() {
+	if s.extentsValid {
+		return
+	}
+	s.maxRow, s.maxCol = 0, 0
+	for row, r := range s.rows {
+		s.maxRow = max(s.maxRow, row)
 		for c := range r.cells {
-			if c > max {
-				max = c
-			}
+			s.maxCol = max(s.maxCol, c)
 		}
 	}
-	return max
+	s.extentsValid = true
 }
 
 // rangeClampBounds returns the used-range bounds that clampMaterializedRange
 // needs for req. The results give the same clamp as MaxRow and MaxCol, but
-// they do not scan the sheet when the scan cannot change the clamp. MaxRow
-// visits each row and MaxCol visits each cell; a scan for each range read
-// made a recalculation quadratic in the size of the sheet.
+// they do not refresh the stored extents when the result cannot change the
+// clamp.
 //
 //   - Rows: the clamp is min(req.toRow, MaxRow). When the sheet has a row at
 //     req.toRow, MaxRow is req.toRow or more and the clamp is req.toRow, so
