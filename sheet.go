@@ -19,6 +19,7 @@ type Sheet struct {
 	visible       bool
 	rows          map[int]*Row
 	colWidths     map[int]float64
+	colStyles     map[int]*Style
 	merges        []MergeRange
 	rootAttrs     []ooxml.RawAttr
 	extraElements []ooxml.RawElement
@@ -42,6 +43,7 @@ func newSheet(name string, file *File) *Sheet {
 		visible:   true,
 		rows:      make(map[int]*Row),
 		colWidths: make(map[int]float64),
+		colStyles: make(map[int]*Style),
 	}
 }
 
@@ -133,6 +135,7 @@ func (s *Sheet) SetValue(cell string, v any) error {
 	c.formula = ""
 	c.isArrayFormula = false
 	c.dynamicArraySpill = false
+	c.cachedSpillFollower = false
 	c.compiled = nil
 	c.rawValue = formula.Value{}
 	c.cachedGen = 0
@@ -167,6 +170,7 @@ func (s *Sheet) SetFormula(cell string, f string) error {
 	c.formula = f
 	c.isArrayFormula = false
 	c.dynamicArraySpill = formula.IsDynamicArrayFormula(f)
+	c.cachedSpillFollower = false
 	c.compiled = nil
 	c.value = Value{}
 	c.rawValue = formula.Value{}
@@ -203,21 +207,43 @@ func (s *Sheet) SetStyle(cell string, style *Style) error {
 }
 
 // GetStyle returns the style of a cell by reference (e.g. "A1").
-// Returns nil for default-styled or nonexistent cells.
+// Missing cells and unstyled spill followers use the column default.
 func (s *Sheet) GetStyle(cell string) (*Style, error) {
 	col, row, err := CellNameToCoordinates(cell)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidCellRef, err)
 	}
-	r, ok := s.rows[row]
-	if !ok {
-		return nil, nil
+	columnStyle := s.colStyles[col]
+	if r := s.rows[row]; r != nil {
+		if c := r.cells[col]; c != nil {
+			if c.style == nil && c.cachedSpillFollower {
+				return columnStyle, nil
+			}
+			if c.style != nil || columnStyle == nil || c.formula != "" || c.value.Type != TypeEmpty {
+				return c.style, nil
+			}
+			if _, ok := s.spillValueAt(col, row); !ok {
+				return nil, nil
+			}
+		}
 	}
-	c, ok := r.cells[col]
-	if !ok {
-		return nil, nil
+	return columnStyle, nil
+}
+
+// SetColumnStyle sets a default style without creating cells. A nil style
+// clears the column default. Explicit cell styles take precedence.
+func (s *Sheet) SetColumnStyle(col string, style *Style) error {
+	num, err := ColumnNameToNumber(col)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidCellRef, err)
 	}
-	return c.style, nil
+	if style == nil {
+		delete(s.colStyles, num)
+	} else {
+		s.colStyles[num] = style
+	}
+	s.file.changes++
+	return nil
 }
 
 // SetColumnWidth sets the width of a column by name (e.g. "A"). A width of
@@ -634,18 +660,35 @@ func (s *Sheet) toSheetData(styleMap map[string]int, styles *[]ooxml.StyleData) 
 		sd.State = "hidden"
 	}
 
-	// Convert column widths map to ColWidthData slice.
-	if len(s.colWidths) > 0 {
-		colNums := make([]int, 0, len(s.colWidths))
-		for c := range s.colWidths {
+	styleIndex := func(style *Style) int {
+		if style == nil {
+			return 0
+		}
+		stData := styleToStyleData(style)
+		key := styleKey(stData)
+		idx, ok := styleMap[key]
+		if !ok {
+			idx = len(*styles)
+			styleMap[key] = idx
+			*styles = append(*styles, stData)
+		}
+		return idx
+	}
+	colNums := make([]int, 0, len(s.colWidths)+len(s.colStyles))
+	for c := range s.colWidths {
+		colNums = append(colNums, c)
+	}
+	for c := range s.colStyles {
+		if _, ok := s.colWidths[c]; !ok {
 			colNums = append(colNums, c)
 		}
-		sort.Ints(colNums)
-		for _, c := range colNums {
-			sd.ColWidths = append(sd.ColWidths, ooxml.ColWidthData{
-				Min: c, Max: c, Width: s.colWidths[c],
-			})
-		}
+	}
+	sort.Ints(colNums)
+	for _, c := range colNums {
+		width, hasWidth := s.colWidths[c]
+		sd.ColWidths = append(sd.ColWidths, ooxml.ColWidthData{
+			Min: c, Max: c, Width: width, HasWidth: hasWidth, StyleIdx: styleIndex(s.colStyles[c]),
+		})
 	}
 
 	// Cached spill follower values, indexed by row then column. These are
@@ -714,6 +757,7 @@ func (s *Sheet) toSheetData(styleMap map[string]int, styles *[]ooxml.StyleData) 
 				ref, _ := CoordinatesToCellName(cn, rn)
 				cd := cellToData(ref, shadowVal, "", false, "", false)
 				cd.IsSpillFollower = true
+				cd.StyleIdx = styleIndex(s.colStyles[cn])
 				rd.Cells = append(rd.Cells, cd)
 				continue
 			}
@@ -754,21 +798,13 @@ func (s *Sheet) toSheetData(styleMap map[string]int, styles *[]ooxml.StyleData) 
 				}
 			}
 			cd := cellToData(ref, saveValue, c.formula, c.isArrayFormula, formulaRef, isDynamicArray)
-			if injectShadow {
-				cd.IsSpillFollower = true
-			}
+			cd.IsSpillFollower = injectShadow || c.cachedSpillFollower
 
-			if c.style != nil {
-				stData := styleToStyleData(c.style)
-				key := styleKey(stData)
-				idx, ok := styleMap[key]
-				if !ok {
-					idx = len(*styles)
-					styleMap[key] = idx
-					*styles = append(*styles, stData)
-				}
-				cd.StyleIdx = idx
+			style := c.style
+			if style == nil && cd.IsSpillFollower {
+				style = s.colStyles[cn]
 			}
+			cd.StyleIdx = styleIndex(style)
 
 			rd.Cells = append(rd.Cells, cd)
 		}

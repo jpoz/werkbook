@@ -113,8 +113,8 @@ func TestWrite_SharedStringTableDedupes(t *testing.T) {
 	unmarshalPart(t, parts, "xl/worksheets/sheet1.xml", &ws)
 	for _, row := range ws.SheetData.Rows {
 		for _, c := range row.Cells {
-			if c.T != "s" || c.V != "0" {
-				t.Errorf("cell %s: T=%q V=%q, want T=\"s\" V=\"0\"", c.R, c.T, c.V)
+			if c.T != "s" || c.V == nil || *c.V != "0" {
+				t.Errorf("cell %s: T=%q V=%v, want T=\"s\" V=\"0\"", c.R, c.T, c.V)
 			}
 		}
 	}
