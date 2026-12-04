@@ -333,6 +333,7 @@ func (f *File) ClearSpillShadowValues() {
 					}
 					if c.formula == "" {
 						c.value = Value{}
+						c.cachedSpillFollower = false
 					}
 				}
 			}
@@ -443,10 +444,15 @@ func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 		pane := ooxml.FrozenPane(sd.ExtraElements)
 		s.frozenRows, s.frozenCols = pane.Rows, pane.Cols
 
-		// Restore column widths.
+		// Restore column widths and default styles.
 		for _, cw := range sd.ColWidths {
 			for col := cw.Min; col <= cw.Max; col++ {
-				s.colWidths[col] = cw.Width
+				if cw.HasWidth {
+					s.colWidths[col] = cw.Width
+				}
+				if cw.StyleIdx > 0 && cw.StyleIdx < len(parsedStyles) {
+					s.colStyles[col] = parsedStyles[cw.StyleIdx]
+				}
 			}
 		}
 
@@ -475,12 +481,16 @@ func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 					continue
 				}
 				v := cellDataToValue(cd, parsedStyles, f.date1904)
+				if cd.IsSpillFollower && !cd.HasValue && cd.Value == "" && cd.Type != "s" {
+					v = Value{}
+				}
 				r := s.ensureRow(row)
 				c := r.ensureCell(col)
 				c.value = v
 				c.formula = formula.StripXlfnPrefixes(cd.Formula)
 				c.isArrayFormula = cd.IsArrayFormula
 				c.dynamicArraySpill = cd.IsDynamicArray && (cd.FormulaRef != "" || cd.HasCMMetadata)
+				c.cachedSpillFollower = cd.IsSpillFollower && cfg.keepSpillCache && v.Type != TypeEmpty
 				if c.dynamicArraySpill {
 					s.setSpillFormulaRef(col, row, cd.FormulaRef)
 				}
@@ -496,7 +506,13 @@ func fileFromData(data *ooxml.WorkbookData, cfg openConfig) (*File, error) {
 				}
 				// Assign style if non-default.
 				if cd.StyleIdx > 0 && cd.StyleIdx < len(parsedStyles) {
-					c.style = parsedStyles[cd.StyleIdx]
+					style := parsedStyles[cd.StyleIdx]
+					// Don't turn a cached follower's column default into a
+					// physical style that would outlive a shrinking spill.
+					columnStyle := s.colStyles[col]
+					if !cd.IsSpillFollower || columnStyle == nil || styleKey(styleToStyleData(style)) != styleKey(styleToStyleData(columnStyle)) {
+						c.style = style
+					}
 				}
 			}
 		}

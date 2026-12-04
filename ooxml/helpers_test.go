@@ -584,7 +584,7 @@ func TestParseCellData_InlineStr(t *testing.T) {
 }
 
 func TestParseCellData_StrType(t *testing.T) {
-	c := xlsxC{R: "A1", T: "str", V: "formula result"}
+	c := xlsxC{R: "A1", T: "str", V: xmlValue("formula result")}
 	cd := parseCellData(c, nil)
 	if cd.Type != "str" || cd.Value != "formula result" {
 		t.Errorf("str: Type=%q Value=%q", cd.Type, cd.Value)
@@ -592,7 +592,7 @@ func TestParseCellData_StrType(t *testing.T) {
 }
 
 func TestParseCellData_ErrorType(t *testing.T) {
-	c := xlsxC{R: "A1", T: "e", V: "#DIV/0!"}
+	c := xlsxC{R: "A1", T: "e", V: xmlValue("#DIV/0!")}
 	cd := parseCellData(c, nil)
 	if cd.Type != "e" || cd.Value != "#DIV/0!" {
 		t.Errorf("error: Type=%q Value=%q", cd.Type, cd.Value)
@@ -600,7 +600,7 @@ func TestParseCellData_ErrorType(t *testing.T) {
 }
 
 func TestParseCellData_DateType(t *testing.T) {
-	c := xlsxC{R: "A1", T: "d", V: "2024-01-01"}
+	c := xlsxC{R: "A1", T: "d", V: xmlValue("2024-01-01")}
 	cd := parseCellData(c, nil)
 	if cd.Type != "d" || cd.Value != "2024-01-01" {
 		t.Errorf("date: Type=%q Value=%q", cd.Type, cd.Value)
@@ -611,7 +611,7 @@ func TestParseCellData_WithFormula(t *testing.T) {
 	c := xlsxC{
 		R:  "A1",
 		FE: &xlsxF{Text: "SUM(B1:B10)", T: "array", Ref: "A1:A5"},
-		V:  "55",
+		V:  xmlValue("55"),
 	}
 	cd := parseCellData(c, nil)
 	if cd.Formula != "SUM(B1:B10)" {
@@ -658,7 +658,7 @@ func TestParseCellData_DynamicArrayPlainFormula(t *testing.T) {
 }
 
 func TestParseCellData_StyleIdx(t *testing.T) {
-	c := xlsxC{R: "A1", S: 5, V: "42"}
+	c := xlsxC{R: "A1", S: 5, V: xmlValue("42")}
 	cd := parseCellData(c, nil)
 	if cd.StyleIdx != 5 {
 		t.Errorf("StyleIdx = %d, want 5", cd.StyleIdx)
@@ -667,7 +667,7 @@ func TestParseCellData_StyleIdx(t *testing.T) {
 
 func TestParseCellData_InvalidSSTIndex(t *testing.T) {
 	sst := []string{"only one"}
-	c := xlsxC{R: "A1", T: "s", V: "99"} // out of range
+	c := xlsxC{R: "A1", T: "s", V: xmlValue("99")} // out of range
 	cd := parseCellData(c, sst)
 	// Should fall through without setting value.
 	if cd.Value != "" {
@@ -714,7 +714,7 @@ func TestParseCellData_FormulaXMLEntities(t *testing.T) {
 	c := xlsxC{
 		R:  "B6",
 		FE: &xlsxF{Text: `SUMIF(A1:A10,"&gt;10",B1:B10)`},
-		V:  "5",
+		V:  xmlValue("5"),
 	}
 	cd := parseCellData(c, nil)
 	want := `SUMIF(A1:A10,">10",B1:B10)`
@@ -727,7 +727,7 @@ func TestParseCellData_FormulaLtGtEntities(t *testing.T) {
 	c := xlsxC{
 		R:  "B11",
 		FE: &xlsxF{Text: `COUNTIF(A1:A10,"&lt;&gt;")`},
-		V:  "9",
+		V:  xmlValue("9"),
 	}
 	cd := parseCellData(c, nil)
 	want := `COUNTIF(A1:A10,"<>")`

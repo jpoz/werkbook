@@ -527,17 +527,21 @@ func writeWorkbookRels(zw *zip.Writer, data *WorkbookData, sheetRelIDs []string,
 }
 
 func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tables []tableWriteInfo, tableRelIDs []string, drawingRel *xlsxRelationship) error {
-	// Populate column widths.
+	// Populate column widths and default styles.
 	var cols *xlsxCols
 	if len(sd.ColWidths) > 0 {
 		cols = &xlsxCols{}
 		for _, cw := range sd.ColWidths {
-			cols.Col = append(cols.Col, xlsxCol{
-				Min:         cw.Min,
-				Max:         cw.Max,
-				Width:       cw.Width,
-				CustomWidth: 1,
-			})
+			col := xlsxCol{Min: cw.Min, Max: cw.Max}
+			if cw.HasWidth || cw.Width != 0 {
+				width := cw.Width
+				col.Width = &width
+				col.CustomWidth = 1
+			}
+			if cw.StyleIdx > 0 && cw.StyleIdx < len(styleIndexMap) {
+				col.Style = styleIndexMap[cw.StyleIdx]
+			}
+			cols.Col = append(cols.Col, col)
 		}
 	}
 	var mergeCells *xlsxMergeCells
@@ -567,7 +571,11 @@ func writeSheet(zw *zip.Writer, num int, sd *SheetData, styleIndexMap []int, tab
 			c := xlsxC{
 				R: cd.Ref,
 				T: cd.Type,
-				V: cd.Value,
+			}
+			if cd.Type == "inlineStr" && cd.HasValue {
+				c.IS = &xlsxIS{T: cd.Value}
+			} else if cd.Value != "" || cd.HasValue {
+				c.V = &cd.Value
 			}
 			if cd.Formula != "" {
 				c.FE = &xlsxF{Text: cd.Formula}

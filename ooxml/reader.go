@@ -226,12 +226,14 @@ func ReadWorkbook(r io.ReaderAt, size int64) (*WorkbookData, error) {
 			ExtraElements: extraElements,
 		}
 
-		// Extract column widths.
+		// Extract column widths and default styles.
 		if ws.Cols != nil {
 			for _, col := range ws.Cols.Col {
-				sd.ColWidths = append(sd.ColWidths, ColWidthData{
-					Min: col.Min, Max: col.Max, Width: col.Width,
-				})
+				cw := ColWidthData{Min: col.Min, Max: col.Max, StyleIdx: col.Style}
+				if col.Width != nil {
+					cw.Width, cw.HasWidth = *col.Width, true
+				}
+				sd.ColWidths = append(sd.ColWidths, cw)
 			}
 		}
 
@@ -318,23 +320,29 @@ func parseCellData(xc xlsxC, sst []string) CellData {
 		isArrayFormula = false
 	}
 	cd := CellData{
-		Ref:            xc.R,
-		Formula:        decodeXMLEntities(xc.F()),
-		FormulaType:    formulaType(xc.FE),
-		FormulaRef:     formulaRef(xc.FE),
-		IsArrayFormula: isArrayFormula,
-		IsDynamicArray: isDynamicArray,
-		HasCMMetadata:  xc.CM != 0,
-		SharedIndex:    sharedIndex(xc.FE),
-		StyleIdx:       xc.S,
+		Ref:             xc.R,
+		Formula:         decodeXMLEntities(xc.F()),
+		FormulaType:     formulaType(xc.FE),
+		FormulaRef:      formulaRef(xc.FE),
+		IsArrayFormula:  isArrayFormula,
+		IsDynamicArray:  isDynamicArray,
+		IsSpillFollower: xc.FE != nil && xc.FE.Ca == 1 && xc.FE.Text == "" && xc.FE.T == "",
+		HasCMMetadata:   xc.CM != 0,
+		SharedIndex:     sharedIndex(xc.FE),
+		StyleIdx:        xc.S,
 	}
 
+	var value string
+	if xc.V != nil {
+		cd.HasValue = true
+		value = *xc.V
+	}
 	switch xc.T {
 	case "s":
 		// Shared string: value is the SST index. Per the OOXML spec,
 		// t="s" means the cell value is a string. The formula engine's
 		// CoerceNum handles numeric coercion when arithmetic needs it.
-		idx, err := strconv.Atoi(xc.V)
+		idx, err := strconv.Atoi(value)
 		if err == nil && idx >= 0 && idx < len(sst) {
 			cd.Type = "s"
 			cd.Value = sst[idx]
@@ -342,23 +350,24 @@ func parseCellData(xc xlsxC, sst []string) CellData {
 	case "inlineStr":
 		cd.Type = "inlineStr"
 		if xc.IS != nil {
+			cd.HasValue = true
 			cd.Value = decodeOOXMLEscapes(xc.IS.T)
 		}
 	case "str":
 		cd.Type = "str"
-		cd.Value = decodeOOXMLEscapes(xc.V)
+		cd.Value = decodeOOXMLEscapes(value)
 	case "d":
 		cd.Type = "d"
-		cd.Value = xc.V
+		cd.Value = value
 	case "b":
 		cd.Type = "b"
-		cd.Value = xc.V
+		cd.Value = value
 	case "e":
 		cd.Type = "e"
-		cd.Value = xc.V
+		cd.Value = value
 	default:
 		// Number (or empty).
-		cd.Value = xc.V
+		cd.Value = value
 	}
 	return cd
 }

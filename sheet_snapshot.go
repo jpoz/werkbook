@@ -22,8 +22,9 @@ type CellSnapshot struct {
 	formula string
 	style   *Style
 
-	isArrayFormula    bool
-	dynamicArraySpill bool
+	isArrayFormula      bool
+	dynamicArraySpill   bool
+	cachedSpillFollower bool
 	// deriveSpill is true for a snapshot made by WithFormula. RestoreCell
 	// then derives the dynamic-array flag from the formula, as SetFormula
 	// does. A snapshot taken from a cell keeps the flag of that cell: an
@@ -71,7 +72,7 @@ func (c CellSnapshot) Equal(o CellSnapshot) bool {
 		return false
 	}
 	if c.formula == "" {
-		return c.value == o.value
+		return c.value == o.value && c.cachedSpillFollower == o.cachedSpillFollower
 	}
 	return c.isArrayFormula == o.isArrayFormula &&
 		c.dynamicArraySpill == o.dynamicArraySpill &&
@@ -115,12 +116,13 @@ func (s *Sheet) SnapshotCell(col, row int) CellSnapshot {
 		return CellSnapshot{}
 	}
 	snap := CellSnapshot{
-		exists:            true,
-		value:             c.value,
-		formula:           c.formula,
-		style:             c.style,
-		isArrayFormula:    c.isArrayFormula,
-		dynamicArraySpill: c.dynamicArraySpill,
+		exists:              true,
+		value:               c.value,
+		formula:             c.formula,
+		style:               c.style,
+		isArrayFormula:      c.isArrayFormula,
+		dynamicArraySpill:   c.dynamicArraySpill,
+		cachedSpillFollower: c.cachedSpillFollower,
 	}
 	if c.formula == "" {
 		// These flags have no meaning without a formula.
@@ -186,6 +188,7 @@ func (s *Sheet) RestoreCell(col, row int, snap CellSnapshot) error {
 		s.file.deps.Unregister(qc)
 	}
 	c.style = snap.style
+	c.cachedSpillFollower = snap.cachedSpillFollower
 	c.formula = snap.formula
 	c.compiled = nil
 	c.rawValue = formula.Value{}
