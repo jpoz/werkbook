@@ -165,6 +165,9 @@ func (s *Sheet) RestoreCell(col, row int, snap CellSnapshot) error {
 		if len(r.cells) == 0 && r.height == 0 && !r.hidden {
 			delete(s.rows, row)
 		}
+		if row == s.maxRow || col == s.maxCol {
+			s.extentsValid = false
+		}
 		s.file.calcGen++
 		s.file.invalidateDependents(s.name, col, row)
 		return nil

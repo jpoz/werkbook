@@ -386,6 +386,7 @@ func (s *Sheet) checkInsertFits(e formula.StructuralEdit) error {
 // edit) to their new positions. Lines that the edit removes are stored in u
 // when u is not nil.
 func (s *Sheet) shiftCells(e formula.StructuralEdit, u *StructuralUndo) {
+	s.extentsValid = false
 	if !e.Cols {
 		rows := make(map[int]*Row, len(s.rows))
 		for n, r := range s.rows {
