@@ -96,6 +96,14 @@ func SerialToTime(serial float64) time.Time {
 	return serialToTime(serial)
 }
 
+// SerialToTime converts a serial date using the sheet's workbook date system.
+func (s *Sheet) SerialToTime(serial float64) time.Time {
+	if s.file.date1904 {
+		return serialToTime1904(serial)
+	}
+	return serialToTime(serial)
+}
+
 // serialToTime converts a serial date number to a time.Time.
 func serialToTime(serial float64) time.Time {
 	// 1900 leap year bug: serial 60 is the phantom Feb 29.

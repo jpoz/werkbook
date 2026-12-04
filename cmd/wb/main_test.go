@@ -246,6 +246,49 @@ func TestReadRange(t *testing.T) {
 	}
 }
 
+func TestReadAndCalcDate1904SpillFollower(t *testing.T) {
+	f := werkbook.New(werkbook.WithDate1904(true))
+	s := f.Sheet("Sheet1")
+	if err := s.SetStyle("A2", &werkbook.Style{NumFmt: "yyyy-mm-dd"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFormula("A1", "SEQUENCE(2)"); err != nil {
+		t.Fatal(err)
+	}
+	f.Recalculate()
+	path := filepath.Join(t.TempDir(), "date1904.xlsx")
+	if err := f.SaveAs(path); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"read", "calc"} {
+		t.Run(cmd, func(t *testing.T) {
+			stdout, stderr, code := captureRunJSON(cmd, "--range", "A2", path)
+			if code != 0 {
+				t.Fatalf("exit %d: %s", code, stderr)
+			}
+			resp := parseResponse(t, stdout)
+			data, err := json.Marshal(resp.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var rd readData
+			if err := json.Unmarshal(data, &rd); err != nil {
+				t.Fatal(err)
+			}
+			if len(rd.Rows) != 1 {
+				t.Fatalf("expected one follower row: %s", stdout)
+			}
+			if got := rd.Rows[0].Cells["A2"]; got.Type != "date" || got.Formatted != "1904-01-03" {
+				t.Fatalf("A2 = %+v, want date 1904-01-03", got)
+			}
+			stdout, stderr, code = captureRun([]string{cmd, "--range", "A2", path})
+			if code != 0 || !strings.Contains(stdout, "1904-01-03") {
+				t.Fatalf("exit %d: %s\n%s", code, stdout, stderr)
+			}
+		})
+	}
+}
+
 func TestReadHeaders(t *testing.T) {
 	path := createTestFile(t)
 	stdout, _, code := captureRunJSON("read", "--headers", path)
