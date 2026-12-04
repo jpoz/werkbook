@@ -119,6 +119,45 @@ func (s *Sheet) RemoveRow(row int) error {
 	return err
 }
 
+// RemoveRowsFrom removes all stored rows starting at start and clips merged
+// ranges to the rows above it. Unlike DeleteRows, it leaves references
+// unchanged, so formulas can still refer to the cleared region.
+func (s *Sheet) RemoveRowsFrom(start int) error {
+	if start < 1 || start > MaxRows {
+		return fmt.Errorf("%w: row %d out of range [1, %d]", ErrInvalidCellRef, start, MaxRows)
+	}
+
+	removed := false
+	for row := range s.rows {
+		if row >= start {
+			delete(s.rows, row)
+			removed = true
+		}
+	}
+	merges := s.merges[:0]
+	for _, mr := range s.merges {
+		left, top, right, bottom, err := RangeToCoordinates(mr.Start + ":" + mr.End)
+		if err == nil && bottom >= start {
+			removed = true
+			if top >= start || (top == start-1 && left == right) {
+				continue
+			}
+			mr.End, _ = CoordinatesToCellName(right, start-1)
+		}
+		merges = append(merges, mr)
+	}
+	s.merges = merges
+	if removed {
+		for key := range s.spill.anchors {
+			if key.row >= start {
+				s.clearSpillState(key.col, key.row)
+			}
+		}
+		s.file.rebuildFormulaState()
+	}
+	return nil
+}
+
 func axisName(cols bool) string {
 	if cols {
 		return "column"
