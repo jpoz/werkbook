@@ -46,11 +46,49 @@ left; a deleted single cell, a range with no rows left, or a deleted sheet
 becomes `#REF!`. A renamed sheet is followed, because references name sheets
 by id. The formula engine itself is unchanged: ids exist only in the log.
 
+A row inserted directly below a range is outside it, as in Excel, also when
+the last row of the range was deleted before. That case needs care: an
+insert goes after the row above it, so the new row is before the deleted
+corner in the order. A delete therefore keeps the id of its op, and a row is
+in the range only if it was inserted above a row of the range that was not
+deleted yet (`axis.rangeEnd`). For ops that did not see each other, "yet" is
+the order of the ids, which is one of the two results that Excel could give.
+
+A formula has at most 8,192 characters, as in Excel. Every replica refuses a
+longer one, so it never reaches a build. If werkbook still refuses a formula
+when the workbook is built (written against the current rows and sheet
+names it can be larger than it was), that one cell shows `#VALUE!` on every
+replica and the rest of the workbook is built.
+
 ### Ops that arrive early
 
 An op that names a row, column or sheet that the replica does not have yet
 (because the op that made it is still on its way) is parked and applied when
 that op arrives. An op that no replica can apply returns an error.
+
+Parked ops are kept by the first thing they wait for, so an op that arrives
+finds the ops it frees directly, and an op that is delivered again while it
+waits is kept once.
+
+### Ids and the clock
+
+A Seq is at most 2^53-1 (exact in a float64, so in JSON and JavaScript). An
+op with a larger Seq is invalid for every replica. Without the limit, one op
+with a Seq near 2^64 would make the clock of every replica wrap, and their
+next ops would use old ids again and lose to every earlier write. An edit
+that is refused does not move the clock. A replica whose clock is at the
+limit makes no more ops and says so: one op with the largest valid Seq can
+still stop the writes to a document, but nothing is lost without a word.
+
+### Speed
+
+The order of rows, columns and sheets is a balanced tree of pieces of runs
+with counts, so an insert, a delete and a lookup by position or by id take
+logarithmic time. 32,000 single row inserts take about 20 ms, also when a
+lookup follows each one. A build of the workbook (`File`) is still a full
+build: about 250 ms for 200,000 cells, nearly all of it in werkbook (cell
+writes, formula compile, calculation). The integration with the editor
+replaces it with changes to an open `File`.
 
 ## API
 
@@ -81,8 +119,13 @@ A batch of ops travels in rogue's serde frame,
 `0x40` (`sheet_ops_v0`, the first value after rogue's core range). It can
 then share rogue's connection, op store, `ack_v0` and sync messages.
 
-Payload: `uvarint count`, then `count` ops. Integers are uvarints; an id is
-`replica, seq`; a string is `uvarint length, bytes`.
+Payload: `uvarint replicas`, then that many replica ids (uvarints), then
+`uvarint count` and `count` ops. Integers are uvarints; a string is
+`uvarint length, bytes`. An id is `replica index, seq`: index 0 is replica 0
+(the base rows and columns, and the zero id), index k is entry k of the
+table. A random 64-bit replica id is ten bytes as a varint and one cell
+write names four ids, so the table halves a batch of cell writes (19 bytes
+for a number on base rows, 37 before) and takes more off formulas.
 
 | op | fields after `kind u8, id` |
 | --- | --- |
@@ -92,7 +135,7 @@ Payload: `uvarint count`, then `count` ops. Integers are uvarints; an id is
 | 4 InsertLines | sheet id, cols u8, after id, count (new ids are id .. id+count-1) |
 | 5 DeleteLines | sheet id, cols u8, span count, spans (start id, n) |
 | 6 SetCell | sheet id, row id, col id, content |
-| 7 SetStyle | sheet id, row id, col id, style (length-prefixed JSON; length 0 = default) |
+| 7 SetStyle | sheet id, row id, col id, style (length-prefixed JSON without zero-valued fields; length 0 = default) |
 
 Content: `kind u8`, then nothing (empty), `f64 LE` (number), `u8` (bool),
 a string (string, error literal), or for a formula the text, a ref count and
@@ -118,6 +161,13 @@ about 300 sessions on a document. Seq is 64 bits for the same headroom.
   added with the same name at once, out-of-order delivery.
 - Codec round trip of every op kind, truncation, and `FuzzDecodeBatch`
   (decode, re-encode, apply; never panics).
+- The order against two models (`axis_test.go`): a plain slice for the
+  positions of one replica, and the tree of the definition, one node for
+  each element, for several replicas. Convergence tests compare replicas
+  that run the same code; these compare the code with the definition.
+- `harden_test.go`: ops that must not harm a document (a Seq past the
+  limit, a formula that is too long or that werkbook refuses), edits that
+  are refused, styles that the caller changes later, and parked ops.
 
 ## Known limits
 

@@ -51,12 +51,20 @@ func (d *Doc) writeCells(f *werkbook.File, sheets []SheetInfo, names map[ID]stri
 			switch content := c.state.content; content.Kind {
 			case KindEmpty:
 			case KindFormula:
-				err = ws.SetFormula(ref, d.formulaText(c.sheet, content, names))
+				if ws.SetFormula(ref, d.formulaText(c.sheet, content, c.state.contentAt, names)) != nil {
+					// werkbook refuses the formula: written against the
+					// current rows and sheet names it is too large. One
+					// cell must not stop the build for every replica, so
+					// the cell shows an error, on all of them.
+					err = ws.SetValue(ref, werkbook.Value{Type: werkbook.TypeError, String: "#VALUE!"})
+				}
 			default:
 				err = ws.SetValue(ref, content.werkbookValue())
 			}
 			if err == nil && c.state.style != nil {
-				err = ws.SetStyle(ref, c.state.style)
+				// A copy: the file belongs to the caller, the style to
+				// the state.
+				err = ws.SetStyle(ref, cloneStyle(c.state.style))
 			}
 			if err != nil {
 				return fmt.Errorf("collab: %s!%s: %w", s.Name, ref, err)
@@ -70,4 +78,29 @@ func (d *Doc) writeCells(f *werkbook.File, sheets []SheetInfo, names map[ID]stri
 func styleKey(s *werkbook.Style) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// cloneStyle returns a copy of a style that shares nothing with it.
+func cloneStyle(s *werkbook.Style) *werkbook.Style {
+	if s == nil {
+		return nil
+	}
+	c := *s
+	if s.Font != nil {
+		v := *s.Font
+		c.Font = &v
+	}
+	if s.Fill != nil {
+		v := *s.Fill
+		c.Fill = &v
+	}
+	if s.Border != nil {
+		v := *s.Border
+		c.Border = &v
+	}
+	if s.Alignment != nil {
+		v := *s.Alignment
+		c.Alignment = &v
+	}
+	return &c
 }

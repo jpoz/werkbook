@@ -1,9 +1,10 @@
 package collab
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	werkbook "github.com/jpoz/werkbook"
@@ -13,6 +14,19 @@ import (
 const (
 	maxRows = 1048576
 	maxCols = 16384
+
+	// maxSeq is the largest Seq of an id. An op with a larger Seq is
+	// invalid for every replica, and a replica whose clock is at maxSeq
+	// makes no more ops. Without a limit one op with a Seq near 2^64 would
+	// make the clock of every replica that gets it wrap: their next ops
+	// would use ids again and lose to every write made before. The limit
+	// is 2^53-1 so that a Seq is exact in a float64, and so in JSON and
+	// JavaScript.
+	maxSeq = 1<<53 - 1
+
+	// maxFormulaLen is the largest number of characters of a formula, as
+	// in Excel.
+	maxFormulaLen = 8192
 )
 
 // Doc is one replica of a collaborative workbook.
@@ -39,7 +53,29 @@ type Doc struct {
 	sheetOrder *axis
 	sheets     map[ID]*sheetState
 	cells      map[cellKey]*cellState
-	parked     []Op
+
+	// Parked ops, by the first thing that each one waits for (see
+	// missing), so that an op that arrives finds the ops it frees without
+	// a look at the others. parked has the ids of all of them: an op that
+	// is delivered again while it waits is not kept twice.
+	parked    map[ID]struct{}
+	waitSheet map[ID][]Op
+	waitLine  map[lineKey]map[ID][]Op
+}
+
+// lineKey names the rows or the columns of a sheet.
+type lineKey struct {
+	sheet ID
+	cols  bool
+}
+
+// dep is something that an op waits for: a sheet, or with line a row or a
+// column of the sheet.
+type dep struct {
+	sheet ID
+	line  bool
+	cols  bool
+	id    ID
 }
 
 type sheetState struct {
@@ -70,6 +106,9 @@ func New(replica ReplicaID) (*Doc, error) {
 		sheetOrder: newAxis(0),
 		sheets:     map[ID]*sheetState{},
 		cells:      map[cellKey]*cellState{},
+		parked:     map[ID]struct{}{},
+		waitSheet:  map[ID][]Op{},
+		waitLine:   map[lineKey]map[ID][]Op{},
 	}, nil
 }
 
@@ -85,84 +124,166 @@ func (d *Doc) Pending() int { return len(d.parked) }
 // an error; the other ops of the call are applied.
 func (d *Doc) Apply(ops ...Op) error {
 	var errs []error
-	progress := false
 	for _, op := range ops {
 		if err := op.check(); err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		d.clock = max(d.clock, op.last())
-		if !d.ready(op) {
-			d.parked = append(d.parked, op)
+		if w, waits := d.missing(op); waits {
+			d.park(op, w)
 			continue
 		}
 		if err := d.apply(op); err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		progress = true
-	}
-	for progress && len(d.parked) > 0 {
-		progress = false
-		keep := d.parked[:0]
-		for _, op := range d.parked {
-			if !d.ready(op) {
-				keep = append(keep, op)
-				continue
-			}
-			if err := d.apply(op); err != nil {
-				errs = append(errs, err)
-			}
-			progress = true
-		}
-		d.parked = keep
+		errs = d.release(op, errs)
 	}
 	return errors.Join(errs...)
 }
 
-// ready reports whether every row, column and sheet that the op names is
-// known.
-func (d *Doc) ready(op Op) bool {
+// park keeps an op until w is known.
+func (d *Doc) park(op Op, w dep) {
+	if _, twice := d.parked[op.ID]; twice {
+		return
+	}
+	d.parked[op.ID] = struct{}{}
+	if !w.line {
+		d.waitSheet[w.sheet] = append(d.waitSheet[w.sheet], op)
+		return
+	}
+	key := lineKey{w.sheet, w.cols}
+	byID := d.waitLine[key]
+	if byID == nil {
+		byID = map[ID][]Op{}
+		d.waitLine[key] = byID
+	}
+	byID[w.id] = append(byID[w.id], op)
+}
+
+// release applies the parked ops that waited for what the applied op made,
+// then the ops that waited for those, and so on.
+func (d *Doc) release(op Op, errs []error) []error {
+	queue := d.wake(op, nil)
+	for len(queue) > 0 {
+		next := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		if w, waits := d.missing(next); waits {
+			d.park(next, w) // it waits for something more
+			continue
+		}
+		if err := d.apply(next); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		queue = d.wake(next, queue)
+	}
+	return errs
+}
+
+// wake takes the ops that waited for the sheet or the lines that the
+// applied op made out of the parked ops and adds them to queue.
+func (d *Doc) wake(op Op, queue []Op) []Op {
+	if len(d.parked) == 0 {
+		return queue
+	}
+	take := func(ops []Op) {
+		for _, w := range ops {
+			delete(d.parked, w.ID)
+		}
+		queue = append(queue, ops...)
+	}
 	switch op.Kind {
 	case OpAddSheet:
-		return d.sheetOrder.has(op.After)
+		take(d.waitSheet[op.ID])
+		delete(d.waitSheet, op.ID)
+	case OpInsertLines:
+		key := lineKey{op.Sheet, op.Cols}
+		byID := d.waitLine[key]
+		if uint64(len(byID)) < op.Count {
+			for id, ops := range byID {
+				if id.Replica == op.ID.Replica && id.Seq >= op.ID.Seq && id.Seq-op.ID.Seq < op.Count {
+					take(ops)
+					delete(byID, id)
+				}
+			}
+		} else {
+			for i := uint64(0); i < op.Count; i++ {
+				id := op.ID.add(i)
+				if ops, ok := byID[id]; ok {
+					take(ops)
+					delete(byID, id)
+				}
+			}
+		}
+		if len(byID) == 0 {
+			delete(d.waitLine, key)
+		}
+	}
+	return queue
+}
+
+// missing returns the first row, column or sheet that the op names and
+// that is not known. The op can be applied when there is none.
+func (d *Doc) missing(op Op) (dep, bool) {
+	if op.Kind == OpAddSheet {
+		if op.After.IsZero() || d.sheets[op.After] != nil {
+			return dep{}, false
+		}
+		return dep{sheet: op.After}, true
 	}
 	sh := d.sheets[op.Sheet]
 	if sh == nil {
-		return false
+		return dep{sheet: op.Sheet}, true
 	}
 	switch op.Kind {
 	case OpInsertLines:
-		return sh.axis(op.Cols).has(op.After)
+		if !sh.axis(op.Cols).has(op.After) {
+			return dep{sheet: op.Sheet, line: true, cols: op.Cols, id: op.After}, true
+		}
 	case OpDeleteLines:
 		ax := sh.axis(op.Cols)
 		for _, s := range op.Spans {
-			if !ax.hasSpan(s) {
-				return false
+			if id, ok := ax.missing(s); ok {
+				return dep{sheet: op.Sheet, line: true, cols: op.Cols, id: id}, true
 			}
 		}
 	case OpSetCell, OpSetStyle:
-		if !sh.rows.has(op.Row) || !sh.cols.has(op.Col) {
-			return false
+		if w, waits := sh.missingPoint(op.Sheet, op.Row, op.Col); waits {
+			return w, true
 		}
 		for _, r := range op.Content.Refs {
 			if r.Keep {
 				continue
 			}
-			target := sh
+			id, target := op.Sheet, sh
 			if !r.Sheet.IsZero() {
-				if target = d.sheets[r.Sheet]; target == nil {
-					return false
+				id = r.Sheet
+				if target = d.sheets[id]; target == nil {
+					return dep{sheet: id}, true
 				}
 			}
 			for _, p := range [2]Point{r.From, r.To} {
-				if !target.rows.has(p.Row) || !target.cols.has(p.Col) {
-					return false
+				if w, waits := target.missingPoint(id, p.Row, p.Col); waits {
+					return w, true
 				}
 			}
 		}
 	}
-	return true
+	return dep{}, false
+}
+
+// missingPoint returns the row or the column that is not known, if one is.
+// id is the id of the sheet.
+func (s *sheetState) missingPoint(id, row, col ID) (dep, bool) {
+	if !s.rows.has(row) {
+		return dep{sheet: id, line: true, id: row}, true
+	}
+	if !s.cols.has(col) {
+		return dep{sheet: id, line: true, cols: true, id: col}, true
+	}
+	return dep{}, false
 }
 
 func (s *sheetState) axis(cols bool) *axis {
@@ -195,13 +316,13 @@ func (d *Doc) apply(op Op) error {
 			sh.name, sh.nameAt = op.Name, op.ID
 		}
 	case OpDeleteSheet:
-		return d.sheetOrder.remove(Span{Start: op.Sheet, N: 1})
+		return d.sheetOrder.remove(Span{Start: op.Sheet, N: 1}, op.ID)
 	case OpInsertLines:
 		return d.sheets[op.Sheet].axis(op.Cols).insert(op.ID, op.After, op.Count)
 	case OpDeleteLines:
 		ax := d.sheets[op.Sheet].axis(op.Cols)
 		for _, s := range op.Spans {
-			if err := ax.remove(s); err != nil {
+			if err := ax.remove(s, op.ID); err != nil {
 				return err
 			}
 		}
@@ -213,7 +334,8 @@ func (d *Doc) apply(op Op) error {
 	case OpSetStyle:
 		c := d.cell(op)
 		if c.styleAt.Less(op.ID) {
-			c.style, c.styleAt = op.Style, op.ID
+			// The op belongs to the caller: the state keeps its own copy.
+			c.style, c.styleAt = cloneStyle(op.Style), op.ID
 		}
 	}
 	return nil
@@ -231,19 +353,30 @@ func (d *Doc) cell(op Op) *cellState {
 
 // local stamps and applies an op made by this replica, and returns it for
 // the caller to send.
+//
+// The clock moves only when the op is applied: an edit that is refused
+// leaves the replica as it was.
 func (d *Doc) local(op Op) (Op, error) {
-	d.clock++
-	op.ID = ID{Seq: d.clock, Replica: d.replica}
-	d.clock = op.last()
+	if d.clock >= maxSeq {
+		return Op{}, errors.New("collab: the clock of the document is at its limit")
+	}
+	op.ID = ID{Seq: d.clock + 1, Replica: d.replica}
 	if err := op.check(); err != nil {
 		return Op{}, err
 	}
-	if !d.ready(op) {
+	if _, waits := d.missing(op); waits {
 		return Op{}, errors.New("collab: internal error: local op is not ready")
 	}
 	if err := d.apply(op); err != nil {
 		return Op{}, err
 	}
+	d.clock = op.last()
+	// A parked op can only wait for an id of this replica when its own id
+	// is out of order, which no honest replica makes. It is still applied
+	// here, as on the replicas that get the two ops in one Apply, so that
+	// the state stays a function of the set of ops. An error is the fault
+	// of that op, not of this edit.
+	d.release(op, nil)
 	return op, nil
 }
 
@@ -445,7 +578,8 @@ func (d *Doc) SetStyle(sheet ID, row, col int, style *werkbook.Style) (Op, error
 	if err != nil {
 		return Op{}, err
 	}
-	return d.local(Op{Kind: OpSetStyle, Sheet: sheet, Row: r, Col: c, Style: style})
+	// The op gets its own copy: the caller may change its style later.
+	return d.local(Op{Kind: OpSetStyle, Sheet: sheet, Row: r, Col: c, Style: cloneStyle(style)})
 }
 
 // formulaRefs gives each reference of a formula its ids, against the
@@ -505,17 +639,15 @@ func (d *Doc) formulaRef(own *sheetState, site formula.RefSite) Ref {
 // reference names the cells its ids are at now. A single cell that was
 // deleted becomes #REF!. A range whose first or last row was deleted
 // shrinks to the rows that are left, as in Excel; a range with no rows left
-// becomes #REF!.
-func (d *Doc) formulaText(own *sheetState, c Content, names map[ID]string) string {
-	sites := formula.ScanRefs(c.Text)
-	if len(sites) != len(c.Refs) {
-		// Not made by formulaRefs: keep the text as it is.
-		return c.Text
-	}
+// becomes #REF!. at is the ID of the op that wrote the formula.
+func (d *Doc) formulaText(own *sheetState, c Content, at ID, names map[ID]string) string {
 	i := 0
-	return formula.RewriteRefs(c.Text, func(site formula.RefSite) (formula.RefSite, formula.RefAction) {
-		ref := c.Refs[i]
+	text := formula.RewriteRefs(c.Text, func(site formula.RefSite) (formula.RefSite, formula.RefAction) {
 		i++
+		if i > len(c.Refs) {
+			return site, formula.RefKeep
+		}
+		ref := c.Refs[i-1]
 		if ref.Keep {
 			return site, formula.RefKeep
 		}
@@ -528,14 +660,14 @@ func (d *Doc) formulaText(own *sheetState, c Content, names map[ID]string) strin
 			site.Sheet, target = name, d.sheets[ref.Sheet]
 		}
 		if site.Kind != formula.RefCols {
-			from, to, ok := spanPos(target.rows, ref.From.Row, ref.To.Row, site.Kind == formula.RefCell, maxRows)
+			from, to, ok := spanPos(target.rows, ref.From.Row, ref.To.Row, site.Kind == formula.RefCell, maxRows, at)
 			if !ok {
 				return site, formula.RefInvalid
 			}
 			site.From.Row, site.To.Row = from, to
 		}
 		if site.Kind != formula.RefRows {
-			from, to, ok := spanPos(target.cols, ref.From.Col, ref.To.Col, site.Kind == formula.RefCell, maxCols)
+			from, to, ok := spanPos(target.cols, ref.From.Col, ref.To.Col, site.Kind == formula.RefCell, maxCols, at)
 			if !ok {
 				return site, formula.RefInvalid
 			}
@@ -543,13 +675,19 @@ func (d *Doc) formulaText(own *sheetState, c Content, names map[ID]string) strin
 		}
 		return site, formula.RefReplace
 	})
+	if i != len(c.Refs) {
+		// Not made by formulaRefs: keep the text as it is.
+		return c.Text
+	}
+	return text
 }
 
 // spanPos returns the current positions of the two corners of a reference
 // on one axis. The corners can be in either order in the text; the one that
 // is first in the order snaps forward when it was deleted, the other snaps
-// back.
-func spanPos(ax *axis, a, b ID, single bool, limit int) (int, int, bool) {
+// back to the last element that is still in the range (axis.rangeEnd).
+// written is the ID of the op that wrote the reference.
+func spanPos(ax *axis, a, b ID, single bool, limit int, written ID) (int, int, bool) {
 	pa, ok1 := ax.locate(a)
 	pb, ok2 := ax.locate(b)
 	if !ok1 || !ok2 {
@@ -569,6 +707,9 @@ func spanPos(ax *axis, a, b ID, single bool, limit int) (int, int, bool) {
 	loPos, hiPos := lo.pos, hi.pos
 	if !lo.alive {
 		loPos++
+	}
+	if !hi.alive {
+		hiPos = ax.rangeEnd(hi.p, written)
 	}
 	if loPos > hiPos || hiPos < 1 || hiPos > limit {
 		return 0, 0, false
@@ -590,14 +731,14 @@ func (d *Doc) CellInput(sheet ID, row, col int) (string, error) {
 	if cs == nil {
 		return "", nil
 	}
-	return d.input(sh, cs.content, d.names()), nil
+	return d.input(sh, cs, d.names()), nil
 }
 
-func (d *Doc) input(sh *sheetState, c Content, names map[ID]string) string {
-	if c.Kind == KindFormula {
-		return "=" + d.formulaText(sh, c, names)
+func (d *Doc) input(sh *sheetState, cs *cellState, names map[ID]string) string {
+	if cs.content.Kind == KindFormula {
+		return "=" + d.formulaText(sh, cs.content, cs.contentAt, names)
 	}
-	return c.valueText()
+	return cs.content.valueText()
 }
 
 // visibleCell is a cell with content or a style at a visible position.
@@ -628,11 +769,11 @@ func (d *Doc) visibleCells() map[ID][]visibleCell {
 		out[k.sheet] = append(out[k.sheet], visibleCell{sheet: sh, row: rp.pos, col: cp.pos, state: cs})
 	}
 	for _, cells := range out {
-		sort.Slice(cells, func(i, j int) bool {
-			if cells[i].row != cells[j].row {
-				return cells[i].row < cells[j].row
+		slices.SortFunc(cells, func(a, b visibleCell) int {
+			if a.row != b.row {
+				return cmp.Compare(a.row, b.row)
 			}
-			return cells[i].col < cells[j].col
+			return cmp.Compare(a.col, b.col)
 		})
 	}
 	return out
@@ -649,7 +790,7 @@ func (d *Doc) Dump() string {
 		fmt.Fprintf(&b, "[%s]\n", s.Name)
 		for _, c := range cells[s.ID] {
 			ref, _ := werkbook.CoordinatesToCellName(c.col, c.row)
-			fmt.Fprintf(&b, "%s %q", ref, d.input(c.sheet, c.state.content, names))
+			fmt.Fprintf(&b, "%s %q", ref, d.input(c.sheet, c.state, names))
 			if c.state.style != nil {
 				fmt.Fprintf(&b, " style=%s", styleKey(c.state.style))
 			}
