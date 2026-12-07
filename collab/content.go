@@ -83,22 +83,6 @@ func Value(v any) (Content, bool) {
 	return Content{}, false
 }
 
-// equal reports whether two contents are the same.
-func (c Content) equal(o Content) bool {
-	if c.Kind != o.Kind || c.Text != o.Text || c.Bool != o.Bool || len(c.Refs) != len(o.Refs) {
-		return false
-	}
-	if c.Number != o.Number && !(math.IsNaN(c.Number) && math.IsNaN(o.Number)) {
-		return false
-	}
-	for i := range c.Refs {
-		if c.Refs[i] != o.Refs[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // werkbookValue converts a value content to a werkbook value.
 func (c Content) werkbookValue() werkbook.Value {
 	switch c.Kind {
