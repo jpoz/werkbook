@@ -1,6 +1,7 @@
 package collab
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -30,25 +31,35 @@ const (
 )
 
 // EncodeBatch returns the payload of a batch of ops.
+//
+// The payload starts with a table of the replica ids that the batch uses;
+// an id in an op names its replica by index. A random 64-bit replica id is
+// ten bytes as a varint, and one cell write names four ids, so the table
+// takes most of the size of a batch away.
 func EncodeBatch(ops []Op) ([]byte, error) {
-	var e encoder
-	e.uvarint(uint64(len(ops)))
+	e := encoder{index: map[ReplicaID]uint64{}}
 	for _, op := range ops {
 		if err := e.op(op); err != nil {
 			return nil, err
 		}
 	}
-	return e.buf, nil
+	head := binary.AppendUvarint(nil, uint64(len(e.table)))
+	for _, r := range e.table {
+		head = binary.AppendUvarint(head, uint64(r))
+	}
+	head = binary.AppendUvarint(head, uint64(len(ops)))
+	return append(head, e.buf...), nil
 }
 
 // DecodeBatch reads the payload of a batch of ops. It never panics on bad
 // input.
 func DecodeBatch(b []byte) ([]Op, error) {
 	d := decoder{buf: b}
-	n := d.uvarint()
-	if d.err == nil && n > uint64(len(b)) {
-		d.fail("op count %d is larger than the payload", n)
+	replicas := d.count(1)
+	for i := uint64(0); i < replicas && d.err == nil; i++ {
+		d.table = append(d.table, ReplicaID(d.uvarint()))
 	}
+	n := d.count(3) // an op is at least a kind and an id
 	var ops []Op
 	for i := uint64(0); i < n && d.err == nil; i++ {
 		ops = append(ops, d.op())
@@ -84,7 +95,14 @@ func Unframe(b []byte) (disc uint16, payload, rest []byte, err error) {
 	return disc, b[6 : 6+n], b[6+n:], nil
 }
 
-type encoder struct{ buf []byte }
+type encoder struct {
+	buf []byte
+	// table has the replica ids that the ops use, in the sequence of
+	// their first use, and index the place of each one in it, from 1.
+	// Index 0 is replica 0: the base rows and columns and the zero id.
+	table []ReplicaID
+	index map[ReplicaID]uint64
+}
 
 func (e *encoder) uvarint(v uint64) { e.buf = binary.AppendUvarint(e.buf, v) }
 func (e *encoder) byte(v byte)      { e.buf = append(e.buf, v) }
@@ -100,7 +118,19 @@ func (e *encoder) string(v string) {
 	e.uvarint(uint64(len(v)))
 	e.buf = append(e.buf, v...)
 }
-func (e *encoder) id(v ID) { e.uvarint(uint64(v.Replica)); e.uvarint(v.Seq) }
+func (e *encoder) id(v ID) {
+	i := uint64(0)
+	if v.Replica != 0 {
+		i = e.index[v.Replica]
+		if i == 0 {
+			e.table = append(e.table, v.Replica)
+			i = uint64(len(e.table))
+			e.index[v.Replica] = i
+		}
+	}
+	e.uvarint(i)
+	e.uvarint(v.Seq)
+}
 
 func (e *encoder) op(op Op) error {
 	e.byte(byte(op.Kind))
@@ -141,7 +171,7 @@ func (e *encoder) op(op Op) error {
 		if op.Style == nil {
 			e.bytes(nil)
 		} else {
-			b, err := json.Marshal(op.Style)
+			b, err := styleJSON(op.Style)
 			if err != nil {
 				return err
 			}
@@ -194,9 +224,62 @@ func refFlags(r Ref) byte {
 	return flags
 }
 
+// styleJSON returns a style as JSON without the fields that have their zero
+// value: a reader gives a field that is not there its zero value, so the
+// style that is read is the same. A bold font is 22 bytes this way and 153
+// with all fields.
+//
+// It works on the JSON and not on the fields of werkbook.Style, so a field
+// that werkbook adds later is written with no change here.
+func styleJSON(s *werkbook.Style) ([]byte, error) {
+	full, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]any
+	dec := json.NewDecoder(bytes.NewReader(full))
+	dec.UseNumber() // keep numbers as text: a float64 is not exact for all of them
+	if err := dec.Decode(&fields); err != nil {
+		return nil, err
+	}
+	dropZero(fields, true)
+	return json.Marshal(fields) // keys are sorted: the bytes are stable
+}
+
+// dropZero removes the fields with a zero value. A group with no fields
+// left goes too, apart from the groups of the style itself (top): those are
+// pointers, and an empty group is not the same as no group.
+func dropZero(fields map[string]any, top bool) {
+	for name, v := range fields {
+		switch v := v.(type) {
+		case nil:
+			delete(fields, name)
+		case string:
+			if v == "" {
+				delete(fields, name)
+			}
+		case json.Number:
+			if v == "0" {
+				delete(fields, name)
+			}
+		case bool:
+			if !v {
+				delete(fields, name)
+			}
+		case map[string]any:
+			dropZero(v, false)
+			if len(v) == 0 && !top {
+				delete(fields, name)
+			}
+		}
+	}
+}
+
 type decoder struct {
 	buf []byte
 	err error
+	// table has the replica ids of the batch (see encoder).
+	table []ReplicaID
 }
 
 func (d *decoder) fail(format string, args ...any) {
@@ -259,8 +342,15 @@ func (d *decoder) bytes() []byte {
 func (d *decoder) string() string { return string(d.bytes()) }
 
 func (d *decoder) id() ID {
-	r := d.uvarint()
-	return ID{Replica: ReplicaID(r), Seq: d.uvarint()}
+	i, seq := d.uvarint(), d.uvarint()
+	if i == 0 || d.err != nil {
+		return ID{Seq: seq}
+	}
+	if i > uint64(len(d.table)) {
+		d.fail("replica index %d, the batch has %d", i, len(d.table))
+		return ID{}
+	}
+	return ID{Replica: d.table[i-1], Seq: seq}
 }
 
 // count reads a count of items that each take at least min bytes.

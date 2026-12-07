@@ -2,6 +2,7 @@ package collab
 
 import (
 	"fmt"
+	"unicode/utf8"
 
 	werkbook "github.com/jpoz/werkbook"
 )
@@ -82,7 +83,7 @@ func (op Op) last() uint64 {
 
 // check rejects an op that no replica can apply, whatever else it has.
 func (op Op) check() error {
-	if op.ID.Replica == 0 || op.ID.Seq == 0 {
+	if op.ID.Replica == 0 || op.ID.Seq == 0 || op.ID.Seq > maxSeq {
 		return fmt.Errorf("collab: %v op with invalid id %v", op.Kind, op.ID)
 	}
 	switch op.Kind {
@@ -92,17 +93,31 @@ func (op Op) check() error {
 		if op.Cols {
 			limit = maxCols
 		}
-		if op.Count == 0 || op.Count > limit || op.ID.Seq > ^uint64(0)-op.Count {
+		if op.Count == 0 || op.Count > limit {
 			return fmt.Errorf("collab: insert of %d lines", op.Count)
+		}
+		if op.last() > maxSeq {
+			return fmt.Errorf("collab: insert of %d lines with id %v: the ids pass the limit", op.Count, op.ID)
 		}
 	default:
 		return fmt.Errorf("collab: unknown op kind %d", op.Kind)
 	}
-	if op.Kind == OpSetCell && op.Content.Kind >= kindEnd {
-		return fmt.Errorf("collab: unknown content kind %d", op.Content.Kind)
+	if op.Kind == OpSetCell {
+		c := op.Content
+		if c.Kind >= kindEnd {
+			return fmt.Errorf("collab: unknown content kind %d", c.Kind)
+		}
+		// A formula that is too long is refused here, by every replica,
+		// and not when a workbook is built: there it would stop the build
+		// for everyone.
+		if c.Kind == KindFormula && len(c.Text) > maxFormulaLen {
+			if n := utf8.RuneCountInString(c.Text); n > maxFormulaLen {
+				return fmt.Errorf("collab: formula of %d characters, the limit is %d", n, maxFormulaLen)
+			}
+		}
 	}
 	for _, s := range op.Spans {
-		if s.N == 0 || s.Start.Seq == 0 || s.Start.Seq > ^uint64(0)-s.N {
+		if s.N == 0 || s.Start.Seq == 0 || s.Start.Seq > maxSeq || s.N > maxSeq {
 			return fmt.Errorf("collab: invalid span %v+%d", s.Start, s.N)
 		}
 	}
