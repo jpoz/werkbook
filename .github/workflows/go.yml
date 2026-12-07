@@ -10,7 +10,7 @@ on:
     branches: [ "main" ]
 
 env:
-  GO_VERSION: '1.25'
+  GO_VERSION: '1.26'
   BENCH_PATTERN: 'BenchmarkSpill'
   BENCH_REGRESSION_THRESHOLD: '1.5'
 
@@ -49,6 +49,23 @@ jobs:
       uses: golangci/golangci-lint-action@v8
       with:
         version: v2.15.0
+
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    # govulncheck reports standard library findings for the Go release it
+    # runs with. This job uses the newest release, not GO_VERSION, so it
+    # does not start to fail with findings that have no fix when GO_VERSION
+    # goes out of support.
+    - name: Set up Go
+      uses: actions/setup-go@v4
+      with:
+        go-version: stable
+
+    - name: Govulncheck
+      run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   benchmark:
     runs-on: ubuntu-latest
