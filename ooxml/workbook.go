@@ -210,11 +210,13 @@ type TableStyleData struct {
 	ShowColumnStripes bool
 }
 
-// ColWidthData holds the width for a range of columns.
+// ColWidthData holds the width and default style for a range of columns.
 type ColWidthData struct {
-	Min   int     // 1-based first column
-	Max   int     // 1-based last column
-	Width float64 // column width in character units
+	Min      int     // 1-based first column
+	Max      int     // 1-based last column
+	Width    float64 // column width in character units
+	HasWidth bool    // width was specified, even if zero
+	StyleIdx int     // index into WorkbookData.Styles; 0 = default
 }
 
 // SheetData holds the data for a single worksheet.
@@ -244,18 +246,19 @@ type RowData struct {
 
 // CellData holds the data for a single cell.
 type CellData struct {
-	Ref               string // e.g. "A1"
-	Type              string // "s" (shared string), "b" (bool), "inlineStr", "str", "e", or "" (number)
-	Value             string // raw value (SST index for strings, "0"/"1" for bools, float string for numbers)
-	Formula           string // formula text (empty = no formula)
-	FormulaType       string // OOXML formula type, e.g. "array", "shared"
-	FormulaRef        string // OOXML formula ref attribute for array/shared formulas
-	IsArrayFormula    bool   // true if the formula is a CSE (Ctrl+Shift+Enter) array formula
-	IsDynamicArray    bool   // true if the formula uses dynamic-array spill semantics
-	IsSpillFollower   bool   // true if this is a cached spill follower cell (no formula text, but emit <f ca="1"/> so consumers like Apple Numbers recognize the cached value as part of a dynamic array)
-	HasCMMetadata     bool   // true if cell had cm!=0 in OOXML (XLDAPR dynamic-array metadata index)
-	SharedIndex       int    // shared formula group index (si attribute); -1 if not a shared formula
-	StyleIdx          int    // index into WorkbookData.Styles; 0 = default
+	Ref             string // e.g. "A1"
+	Type            string // "s" (shared string), "b" (bool), "inlineStr", "str", "e", or "" (number)
+	Value           string // raw value (SST index for strings, "0"/"1" for bools, float string for numbers)
+	HasValue        bool   // true when the cell has a <v> or inline <is> value element
+	Formula         string // formula text (empty = no formula)
+	FormulaType     string // OOXML formula type, e.g. "array", "shared"
+	FormulaRef      string // OOXML formula ref attribute for array/shared formulas
+	IsArrayFormula  bool   // true if the formula is a CSE (Ctrl+Shift+Enter) array formula
+	IsDynamicArray  bool   // true if the formula uses dynamic-array spill semantics
+	IsSpillFollower bool   // true if this is a cached spill follower cell (no formula text, but emit <f ca="1"/> so consumers like Apple Numbers recognize the cached value as part of a dynamic array)
+	HasCMMetadata   bool   // true if cell had cm!=0 in OOXML (XLDAPR dynamic-array metadata index)
+	SharedIndex     int    // shared formula group index (si attribute); -1 if not a shared formula
+	StyleIdx        int    // index into WorkbookData.Styles; 0 = default
 }
 
 // OpaqueEntry is a package part werkbook does not parse but preserves across

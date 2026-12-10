@@ -35,6 +35,9 @@ func (f *File) CloneSheetFrom(src *Sheet, dstName string) (*Sheet, error) {
 	for col, width := range src.colWidths {
 		dst.colWidths[col] = width
 	}
+	for col, style := range src.colStyles {
+		dst.colStyles[col] = cloneStyle(style)
+	}
 
 	if len(src.merges) > 0 {
 		dst.merges = make([]MergeRange, len(src.merges))
@@ -83,12 +86,13 @@ func (f *File) CloneSheetFrom(src *Sheet, dstName string) (*Sheet, error) {
 
 func cloneCell(src *Cell) *Cell {
 	clone := &Cell{
-		col:               src.col,
-		value:             src.value,
-		formula:           src.formula,
-		isArrayFormula:    src.isArrayFormula,
-		dynamicArraySpill: src.dynamicArraySpill,
-		style:             cloneStyle(src.style),
+		col:                 src.col,
+		value:               src.value,
+		formula:             src.formula,
+		isArrayFormula:      src.isArrayFormula,
+		dynamicArraySpill:   src.dynamicArraySpill,
+		cachedSpillFollower: src.cachedSpillFollower,
+		style:               cloneStyle(src.style),
 	}
 	if clone.formula != "" {
 		clone.dirty = true

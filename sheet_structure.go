@@ -50,6 +50,7 @@ type StructuralUndo struct {
 	formulas     []formulaChange
 	merges       []MergeRange
 	colWidths    map[int]float64 // column edits only
+	colStyles    map[int]*Style
 	definedNames []formula.DefinedNameInfo
 	tables       []formula.TableInfo
 	tableDefs    []Table
@@ -185,6 +186,7 @@ func (s *Sheet) applyAxisEdit(cols bool, at, count int, del bool) (*StructuralUn
 	}
 	if cols {
 		u.colWidths = s.colWidths
+		u.colStyles = s.colStyles
 	}
 
 	// (a) Cells and rows, with row heights and hidden flags.
@@ -216,7 +218,7 @@ func (s *Sheet) applyAxisEdit(cols bool, at, count int, del bool) (*StructuralUn
 	// (b) Merged ranges.
 	s.merges = merges
 
-	// (c) Column widths.
+	// (c) Column widths and styles.
 	if cols {
 		widths := make(map[int]float64, len(s.colWidths))
 		for col, w := range s.colWidths {
@@ -225,6 +227,13 @@ func (s *Sheet) applyAxisEdit(cols bool, at, count int, del bool) (*StructuralUn
 			}
 		}
 		s.colWidths = widths
+		styles := make(map[int]*Style, len(s.colStyles))
+		for col, style := range s.colStyles {
+			if col2, _, gone := e.ShiftSpan(col, col); !gone {
+				styles[col2] = style
+			}
+		}
+		s.colStyles = styles
 	}
 
 	// (d) Defined names. A reference with no sheet name in a name that has
@@ -323,6 +332,7 @@ func (u *StructuralUndo) Undo() error {
 	s.merges = u.merges
 	if u.colWidths != nil {
 		s.colWidths = u.colWidths
+		s.colStyles = u.colStyles
 	}
 	s.frozenRows, s.frozenCols = u.frozenRows, u.frozenCols
 	f.definedNames = u.definedNames
